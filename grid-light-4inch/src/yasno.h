@@ -1,5 +1,5 @@
 // Outage schedule from Yasno's public service (no login). The address is set in
-// secrets.h as Yasno's numbers, found with these requests:
+// the logins as Yasno's numbers, found with these requests:
 //   .../addresses/v2/cities?regionId=3&dsoId=301&query=NAME
 //   .../addresses/v2/streets?regionId=3&dsoId=301&cityId=..&query=NAME
 //   .../addresses/v2/houses?regionId=3&dsoId=301&cityId=..&streetId=..&query=NUMBER
@@ -202,12 +202,14 @@ static bool updateSchedule() {
   static uint32_t groupAt = 0, weekAt = 0;
   static bool haveWeek = false;
   if (WiFi.status() != WL_CONNECTED) { scheduleError = "Wi-Fi not connected"; return false; }
-  const String area = "regionId=" + String(YASNO_REGION) + "&dsoId=" + YASNO_DSO;
+  const String region = login("yasno_region"), dso = login("yasno_dso");
+  if (region.isEmpty() || dso.isEmpty()) { scheduleError = "address not set up"; return false; }
+  const String area = "regionId=" + region + "&dsoId=" + dso;
   if (yasnoGroup.isEmpty() || millis() - groupAt > YASNO_DAILY_MS) {  // Yasno may move a house
     JsonDocument doc, all;
     all.set(true);
-    bool ok = yasnoGet("/addresses/v2/group?" + area + "&cityId=" + YASNO_CITY + "&streetId=" + YASNO_STREET +
-                       "&houseId=" + YASNO_HOUSE, doc, all) && doc["group"].is<int>();
+    bool ok = yasnoGet("/addresses/v2/group?" + area + "&cityId=" + login("yasno_city") + "&streetId=" + login("yasno_street") +
+                       "&houseId=" + login("yasno_house"), doc, all) && doc["group"].is<int>();
     if (ok) {
       String group = String(doc["group"].as<int>()) + "." + (doc["subgroup"] | 1);
       if (group != yasnoGroup) haveWeek = false;
@@ -221,14 +223,14 @@ static bool updateSchedule() {
   Schedule s = schedule;
   JsonDocument doc, filter;
   filter[yasnoGroup] = true;
-  if (!yasnoGet("/regions/" + String(YASNO_REGION) + "/dsos/" + YASNO_DSO + "/planned-outages", doc, filter)) return false;
+  if (!yasnoGet("/regions/" + region + "/dsos/" + dso + "/planned-outages", doc, filter)) return false;
   if (doc[yasnoGroup]["today"].isNull()) { scheduleError = "Group not found"; return false; }
   parsePlanned(doc[yasnoGroup], s);
   if (!haveWeek || millis() - weekAt > YASNO_DAILY_MS) {
     JsonDocument week, only;
     only["*"]["dsos"]["*"]["groups"][yasnoGroup] = true;
     if (yasnoGet("/probable-outages?" + area, week, only)) {
-      parseWeek(week[String(YASNO_REGION)]["dsos"][String(YASNO_DSO)]["groups"][yasnoGroup], s);
+      parseWeek(week[region]["dsos"][dso]["groups"][yasnoGroup], s);
       haveWeek = true;
       weekAt = millis();
     }  // otherwise the published plan still helps

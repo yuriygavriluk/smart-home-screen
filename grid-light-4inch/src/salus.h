@@ -1,7 +1,6 @@
 // Salus RT310i thermostat, read through the Salus cloud (Arrayent), the same
 // way as salus.py does it.
 #pragma once
-#include "salus_secrets.h"
 
 // DigiCert Global Root G2: the root of the Salus cloud's HTTPS certificate (valid until 2038).
 static const char SALUS_ROOT_CA[] =
@@ -125,11 +124,11 @@ static int salusPost(const String &path, const char *type, const String &body, S
 }
 
 static bool salusLogin() {
-  const char *hashes[] = {SALUS_PASSWORD_MD5, SALUS_PASSWORD_MD5_OLD};
-  for (const char *hash : hashes) {
-    if (!*hash) continue;
+  const String hashes[] = {login("salus_md5"), login("salus_md5_old")};
+  for (const String &hash : hashes) {
+    if (hash.isEmpty()) continue;
     JsonDocument req, doc;
-    req["username"] = SALUS_EMAIL;
+    req["username"] = login("salus_email");
     req["password"] = hash;
     String body, reply;
     serializeJson(req, body);
@@ -181,7 +180,7 @@ static bool salusCall(const char *method, const String &params, String &reply) {
 
 static bool updateClimate() {
   climateLoginRejected = false;
-  if (!*SALUS_EMAIL || !*SALUS_PASSWORD_MD5) { climateError = "Not set up"; climateLoginRejected = true; return false; }
+  if (login("salus_email").isEmpty() || login("salus_md5").isEmpty()) { climateError = "Not set up"; climateLoginRejected = true; return false; }
   if (WiFi.status() != WL_CONNECTED) { climateError = "Wi-Fi not connected"; return false; }
   if (salusToken.isEmpty() && !salusLogin()) return false;
   String list, dev;

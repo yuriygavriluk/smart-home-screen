@@ -1,6 +1,7 @@
 # Real logins: never commit these
 config.json
 salus_config.json
+deye_local.json
 secrets.h
 salus_secrets.h
 
@@ -10,3 +11,6 @@ __pycache__/
 *.pyc
 .venv/
 .claude/settings.local.json
+
+# Logins for the board, sent with tools/device_logins.py
+device_logins.json

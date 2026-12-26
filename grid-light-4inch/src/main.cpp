@@ -11,7 +11,7 @@
 // to set it up from a phone. The menu is in settings.h. On the first start it
 // opens by itself.
 //
-// Logins live in secrets.h (Deye) and salus_secrets.h (Salus), not in this file.
+// Logins live in the board's own memory (logins.h), not in the program.
 
 #include <Arduino.h>
 #include <WiFi.h>
@@ -21,11 +21,10 @@
 #include <ArduinoJson.h>
 #include <time.h>
 #include "display.h"
-#include "secrets.h"
+#include "logins.h"
 
 // ---------- Settings ----------
 static const char *SETUP_AP_NAME     = "GridLight-Setup";
-static const char *SETUP_AP_PASSWORD = "changeme1";
 static const uint32_t POLL_MS        = 60000;   // ask Deye Cloud once a minute
 static const uint32_t RETRY_MS       = 15000;   // after an error, try again sooner
 static const uint32_t LOGIN_RETRY_MS = 600000;  // after a rejected login, to avoid a lockout
@@ -49,6 +48,7 @@ static LGFX_Sprite canvas(&tft);  // drawn off-screen first, so updates do not f
 static WiFiManager wm;
 static volatile bool wifiBusy = false;    // Wi-Fi is being changed: no cloud requests now
 static volatile bool refreshNow = false;  // ask the clouds again right away
+static volatile bool updateReady = false; // a newer version can be installed
 
 // ---------- Deye Cloud ----------
 static String accessToken;
@@ -97,7 +97,7 @@ static bool deyePost(const String &path, const String &body, JsonDocument &doc,
   client.setCACert(DEYE_ROOT_CA);
   HTTPClient http;
   http.setTimeout(20000);
-  String url = String(DEYE_BASE_URL) + path + query;
+  String url = login("deye_url") + path + query;
   if (!http.begin(client, url)) {
     lastError = "HTTP start failed";
     return false;
@@ -129,12 +129,14 @@ static bool deyePost(const String &path, const String &body, JsonDocument &doc,
 }
 
 static bool deyeLogin() {
-  JsonDocument doc;
-  String body = String("{\"appSecret\":\"") + DEYE_APP_SECRET +
-                "\",\"email\":\"" + DEYE_EMAIL +
-                "\",\"password\":\"" + DEYE_PASSWORD_SHA256 + "\"}";
+  JsonDocument doc, req;
+  req["appSecret"] = login("deye_secret");
+  req["email"] = login("deye_email");
+  req["password"] = login("deye_hash");
+  String body;
+  serializeJson(req, body);
   if (!deyePost("/account/token", body, doc, false,
-                String("?appId=") + DEYE_APP_ID)) return false;
+                "?appId=" + login("deye_app_id"))) return false;
   accessToken = doc["accessToken"].as<String>();
   Serial.println("Logged in to Deye Cloud.");
   return accessToken.length() > 0;
@@ -219,6 +221,10 @@ static bool updateFromCloud() {
     lastError = "No Wi-Fi. Tap the gear to fix it";
     return false;
   }
+  if (login("deye_url").isEmpty() || login("deye_hash").isEmpty()) {
+    lastError = "Deye login not set up";
+    return false;
+  }
   if (accessToken.isEmpty() && !deyeLogin()) return false;
   if (inverterSn.isEmpty() && !deyeFindInverter()) return false;
   Reading r;
@@ -236,6 +242,13 @@ static bool updateFromCloud() {
 #include "home.h"
 #include "settings.h"
 #include "apps.h"
+#include "self_update.h"
+static String readLine() {
+  String l = Serial.readStringUntil('\n');
+  if (l.endsWith("\r")) l.remove(l.length() - 1);
+  return l;
+}
+
 #ifdef SCREEN_TEST
 #include "screentest.h"
 #endif
@@ -244,6 +257,7 @@ static bool updateFromCloud() {
 // Cloud requests can take many seconds, so they run beside the screen.
 static void networkTask(void *) {
   uint32_t nextDeye = millis(), nextClimate = millis(), nextSchedule = millis();
+  uint32_t nextCheck = millis() + (onTrial ? 0 : 20000);
   for (;;) {
     if (wifiBusy) { delay(100); continue; }
     if (refreshNow) { refreshNow = false; nextDeye = nextClimate = nextSchedule = millis(); }
@@ -277,6 +291,12 @@ static void networkTask(void *) {
       xSemaphoreGive(homeLock);
       nextSchedule = millis() + (ok ? YASNO_POLL_MS : YASNO_RETRY_MS);
     }
+    if (checkNow || (int32_t)(millis() - nextCheck) >= 0) {
+      bool ok = WiFi.status() == WL_CONNECTED && checkForUpdate();
+      checkNow = false;
+      uiDirty = true;
+      nextCheck = millis() + (ok ? UPDATE_CHECK_MS : onTrial ? RETRY_MS : UPDATE_RETRY_MS);
+    }
     delay(100);
   }
 }
@@ -287,12 +307,9 @@ static void networkTask(void *) {
 static void checkSerialWifi() {
   if (!Serial.available()) return;
   Serial.setTimeout(3000);
-  auto readLine = [] {
-    String l = Serial.readStringUntil('\n');
-    if (l.endsWith("\r")) l.remove(l.length() - 1);
-    return l;
-  };
-  if (readLine() != "wifi") return;
+  String command = readLine();
+  if (loginCommand(command, readLine)) { refreshNow = true; return; }
+  if (command != "wifi") return;
   String ssid = readLine(), password = readLine();
   if (ssid.isEmpty()) return;
   joinWifi({ssid, password}, savedWifi());
@@ -312,6 +329,7 @@ void setup() {
   Serial.printf("Display %s, canvas %s, free PSRAM %u\n",
                 panelOk ? "ok" : "FAILED", canvasOk ? "ok" : "FAILED",
                 (unsigned)ESP.getFreePsram());
+  startTrial();
 
   WiFi.mode(WIFI_STA);
   wm.setTitle("Grid Light Wi-Fi");
@@ -360,6 +378,7 @@ void loop() {
   updateSettings();
   saveBest();
   updatePairs();
+  watchTrial();
 
   // Keep trying the saved network, for example while the router restarts.
   if (WiFi.status() == WL_CONNECTED || wifiBusy) lastJoin = millis();

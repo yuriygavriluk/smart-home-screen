@@ -2,8 +2,9 @@
 // itself or with a phone, and restart. Closes by itself when left alone.
 #pragma once
 #include <esp_wifi.h>
+#include "version.h"
 
-enum class View { Home, Settings, Networks, Keyboard, Phone, Apps, Game, Pairs };
+enum class View { Home, Settings, Networks, Keyboard, Phone, Apps, Game, Pairs, Software };
 static View view = View::Home;
 static bool uiDirty = true;
 static uint32_t lastTouchAt = 0;
@@ -12,7 +13,7 @@ static const uint32_t PHONE_TIMEOUT_MS = 300000;
 
 static void openView(View v) { view = v; uiDirty = true; lastTouchAt = millis(); }
 
-// In apps.h and pairs.h.
+// In apps.h, pairs.h and self_update.h.
 static void drawApps();
 static void drawGame();
 static bool drawSlide();
@@ -21,6 +22,8 @@ static bool drawTurns();
 static void tapApps(int x, int y);
 static void tapGame(int x, int y);
 static void tapPairs(int x, int y);
+static void drawSoftware();
+static void tapSoftware(int x, int y);
 
 // ---------- Joining a network ----------
 struct WifiLogin { String ssid, password; };
@@ -110,24 +113,27 @@ static String fitText(String s, int width, bool tail = false) {
 }
 
 // ---------- Settings ----------
+static const int SETTING_Y = 80, SETTING_STEP = 76;
+
 static void drawSettings() {
   bool on = WiFi.status() == WL_CONNECTED;
   titleBar("Settings");
-  const char *labels[] = {"Wi-Fi network", "Set up Wi-Fi by phone", "Restart screen"};
-  for (int i = 0; i < 3; i++) {
-    int y = 84 + i * 84;
-    canvas.fillSmoothRoundRect(16, y, 448, 72, 18, C_TILE);
-    text(FONT_TEXT, C_TEXT, middle_left, labels[i], 36, y + 36);
+  const char *labels[] = {"Wi-Fi network", "Set up Wi-Fi by phone", "Software", "Restart screen"};
+  for (int i = 0; i < 4; i++) {
+    int y = SETTING_Y + i * SETTING_STEP;
+    canvas.fillSmoothRoundRect(16, y, 448, 66, 18, C_TILE);
+    text(FONT_TEXT, C_TEXT, middle_left, labels[i], 36, y + 33);
+    if (i == 2) text(FONT_TEXT, updateReady ? C_WARM : C_MUTED, middle_right, updateReady ? "update ready" : APP_VERSION, 444, y + 33);
     if (i == 0) text(FONT_TEXT, on ? C_MUTED : C_WARM, middle_right,
-                     fitText(on ? WiFi.SSID() : String("Not connected"), 220), 444, y + 36);
+                     fitText(on ? WiFi.SSID() : String("Not connected"), 220), 444, y + 33);
   }
   if (on) {
     int s = WiFi.RSSI();
     text(FONT_TEXT, C_MUTED, middle_left, String("Signal: ") +
-         (s > -60 ? "good" : s > -72 ? "fair" : "weak") + " (" + s + " dBm)", 36, 372);
-    text(FONT_TEXT, C_MUTED, middle_left, "Address: " + WiFi.localIP().toString(), 36, 404);
+         (s > -60 ? "good" : s > -72 ? "fair" : "weak") + " (" + s + " dBm)", 36, 402);
+    text(FONT_TEXT, C_MUTED, middle_left, "Address: " + WiFi.localIP().toString(), 36, 432);
   } else {
-    text(FONT_TEXT, C_MUTED, middle_left, "Saved: " + fitText(savedWifi().ssid, 300), 36, 372);
+    text(FONT_TEXT, C_MUTED, middle_left, "Saved: " + fitText(savedWifi().ssid, 300), 36, 402);
   }
 }
 
@@ -245,7 +251,7 @@ static void startPhoneSetup() {
   showMessage("One moment", "Opening the setup network");
   wm.setConfigPortalBlocking(false);
   wm.setConfigPortalTimeout(0);
-  wm.startConfigPortal(SETUP_AP_NAME, SETUP_AP_PASSWORD);
+  wm.startConfigPortal(SETUP_AP_NAME, setupPassword().c_str());
   openView(View::Phone);
 }
 
@@ -261,7 +267,7 @@ static void endPhoneSetup(bool connected) {
 static void drawPhone() {
   titleBar("Set up by phone");
   const String lines[] = {"1. On your phone, join this Wi-Fi:", SETUP_AP_NAME,
-                          "2. Its password:", SETUP_AP_PASSWORD,
+                          "2. Its password:", setupPassword(),
                           "3. Open this address in the browser:", "192.168.4.1"};
   for (int i = 0; i < 6; i++)
     text(i % 2 ? FONT_TITLE : FONT_TEXT, i % 2 ? C_TEXT : C_MUTED, middle_left,
@@ -287,9 +293,12 @@ static void handleTap(int x, int y) {
       break;
     case View::Settings:
       if (backTapped(x, y)) openView(View::Home);
-      else if (in(x, y, 0, 80, 480, 84)) startScan();
-      else if (in(x, y, 0, 164, 480, 84)) startPhoneSetup();
-      else if (in(x, y, 0, 248, 480, 84)) { showMessage("Restarting"); delay(500); ESP.restart(); }
+      else if (y >= SETTING_Y) switch ((y - SETTING_Y) / SETTING_STEP) {
+        case 0: startScan(); break;
+        case 1: startPhoneSetup(); break;
+        case 2: openView(View::Software); break;
+        case 3: showMessage("Restarting"); delay(500); ESP.restart();
+      }
       break;
     case View::Networks: {
       if (backTapped(x, y)) { leaveNetworks(); openView(View::Settings); break; }
@@ -317,6 +326,7 @@ static void handleTap(int x, int y) {
     case View::Apps: tapApps(x, y); break;
     case View::Game: tapGame(x, y); break;
     case View::Pairs: tapPairs(x, y); break;
+    case View::Software: tapSoftware(x, y); break;
   }
 }
 
@@ -348,6 +358,7 @@ static void renderSettings() {
     case View::Apps:     drawApps(); break;
     case View::Game:     drawGame(); break;
     case View::Pairs:    drawPairs(); break;
+    case View::Software: drawSoftware(); break;
   }
   canvas.pushSprite(0, 0);
 }

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Stops a push when git contains a private value.
+exec /c/pio/penv/Scripts/python.exe "$(git rev-parse --show-toplevel)/grid-light-4inch/tools/private_values.py"

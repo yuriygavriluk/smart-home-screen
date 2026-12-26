@@ -347,7 +347,9 @@ static bool ignoreFinger = true;
 
 static void testCommands() {
   if (!Serial.available()) return;
-  String cmd = Serial.readStringUntil('\n');
+  Serial.setTimeout(3000);
+  String cmd = readLine();
+  if (loginCommand(cmd, readLine)) { refreshNow = true; return; }
   int x, y, x2, y2;
   if (sscanf(cmd.c_str(), "tap %d %d", &x, &y) == 2) { touchDown(x, y); Serial.println("OK"); }
   else if (sscanf(cmd.c_str(), "swipe %d %d %d %d", &x, &y, &x2, &y2) == 4) {
@@ -361,6 +363,13 @@ static void testCommands() {
     if (steps) Serial.printf("%d steps in %lu ms\n", steps, (unsigned long)(millis() - t));
     Serial.printf("board %sscore %lu best %lu\nOK\n", s.c_str(), (unsigned long)score, (unsigned long)best);
   }
+  else if (cmd.startsWith("updates ")) {  // where to look for updates; "off" = nowhere
+    updateSite = cmd.substring(8);
+    checkNow = true;
+    while (checkNow) delay(20);
+    Serial.println("OK");
+  }
+  else if (cmd == "install") { installUpdate(); Serial.println("OK"); }
   else if (cmd == "games") gameTest();
   else if (cmd == "animals") { animalsTest(); Serial.println("DONE"); }
   else if (cmd == "stack") Serial.printf("loop stack never used: %u bytes\nOK\n", (unsigned)uxTaskGetStackHighWaterMark(nullptr));

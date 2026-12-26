@@ -38,7 +38,7 @@ static void text(const uint8_t *font, uint32_t color, textdatum_t datum,
 }
 
 // Small text over several lines, broken at spaces to fit a tile.
-static void wrappedText(uint32_t color, const String &s, int x, int y) {
+static void wrappedText(uint32_t color, const String &s, int x, int y, int width = TILE_W - 2 * PAD) {
   canvas.loadFont(FONT_TEXT);
   canvas.setTextDatum(middle_left);
   canvas.setTextColor(color);
@@ -47,7 +47,7 @@ static void wrappedText(uint32_t color, const String &s, int x, int y) {
     int sp = s.indexOf(' ', i);
     if (sp < 0) sp = s.length();
     String word = s.substring(i, sp), longer = line.length() ? line + " " + word : word;
-    if (line.length() && canvas.textWidth(longer) > TILE_W - 2 * PAD) {
+    if (line.length() && canvas.textWidth(longer) > width) {
       canvas.drawString(line, x, y);
       y += 27;
       longer = word;
@@ -81,6 +81,7 @@ static void drawGear(int x, int y) {
   }
   canvas.fillSmoothCircle(x, y, 11, C_MUTED);
   canvas.fillSmoothCircle(x, y, 5, C_BG);
+  if (updateReady) canvas.fillSmoothCircle(x + 13, y - 13, 7, C_WARM);
 }
 
 // The button that opens the apps.

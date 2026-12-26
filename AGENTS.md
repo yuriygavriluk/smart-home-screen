@@ -1,4 +1,4 @@
-<!-- Verified 2026-12-26 against the first commit. -->
+<!-- Verified 2026-12-27. -->
 
 # deye-playground
 
@@ -6,8 +6,11 @@ Smart home screen for a 4" ESP32-S3 touch panel (Guition ESP32-4848S040C_I), plu
 
 ## Policy
 
-- Never print, log or commit the contents of `config.json`, `salus_config.json`, `grid-light-4inch/src/secrets.h` or `grid-light-4inch/src/salus_secrets.h`; they hold real logins. Show only whether a field is set.
-- Never hand-edit generated files: `src/fonts_ui.h` comes from `tools/make_fonts.py`, `src/salus_secrets.h` from `tools/salus_secrets.py`.
+- Never print, log or commit the contents of `config.json`, `salus_config.json`, `deye_local.json` or `grid-light-4inch/device_logins.json`; they hold real logins and private data. Show only whether a field is set.
+- The repository and its releases are public. Never put a login, address, email, serial number or Wi-Fi name in the source, tests or commit messages. The board keeps them in its own memory (`src/logins.h`). `tools/private_values.py` checks all of git.
+- Never commit, copy or print the signing key `%USERPROFILE%\.smart-home-screen\update-key.pem`.
+- Publish a release only when the user asks for it.
+- Never hand-edit generated files: `src/fonts_ui.h` comes from `tools/make_fonts.py`.
 - Do not retry a rejected Deye or Salus login in a loop; the account may lock.
 - The clouds are only read. Ask before adding anything that changes the inverter or thermostat.
 
@@ -19,6 +22,9 @@ Firmware paths are relative to `grid-light-4inch/`.
 - Changing the gear menu, Wi-Fi setup or keyboard: `src/settings.h`.
 - Changing Deye requests, start-up or the network task: `src/main.cpp`.
 - Changing thermostat reading: `src/salus.h`; try it from the PC first with `salus.py`.
+- Changing the Yasno outage schedule: `src/yasno.h`.
+- Adding an app or changing the games: `src/apps.h` (list and 2048), `src/pairs.h` (Animals).
+- Changing updates over Wi-Fi: `src/self_update.h`; publishing a version: `tools/release.py`.
 - Changing pins or display timing: `src/display.h`.
 - Restoring the factory software: `D:\playground\IOT\backup\original-4848S040-firmware-16MB.bin`, written at `0x0`.
 - The older round-display version is a separate project: `D:\playground\IOT\grid-light`.
@@ -27,11 +33,13 @@ Firmware paths are relative to `grid-light-4inch/`.
 
 - Run PlatformIO from PowerShell, not Git Bash; the toolchain is in `C:\pio`: `C:\pio\penv\Scripts\pio.exe run -d grid-light-4inch -e panel4`.
 - Set `$env:PLATFORMIO_BUILD_CACHE_DIR='C:\pio\buildcache'` first. A full build takes 8-10 minutes, an incremental one about 40 seconds. Adding files or editing `platformio.ini` can trigger a full build.
-- Install only the app, so the saved Wi-Fi is kept: `C:\pio\penv\Scripts\esptool.exe --chip esp32s3 --port COM11 --baud 460800 write-flash 0x10000 grid-light-4inch\.pio\build\panel4\firmware.bin`. Writing `firmware.factory.bin` at `0x0` erases the saved Wi-Fi.
+- Install over USB, keeping the saved Wi-Fi and logins: `C:\pio\penv\Scripts\esptool.exe --chip esp32s3 --port COM11 --baud 460800 write-flash 0xe000 C:\pio\packages\framework-arduinoespressif32\tools\partitions\boot_app0.bin 0x10000 grid-light-4inch\.pio\build\panel4\firmware.bin`. Without the `0xe000` part the board may keep starting the version it got over Wi-Fi. Writing `firmware.factory.bin` at `0x0` erases the saved Wi-Fi and logins.
+- Publish a new version: `C:\pio\penv\Scripts\python.exe grid-light-4inch\tools\release.py 1.1.0 "What is new"`, on a clean `main`. Use `--dry-run` first.
 - Check screen changes on the board: install the `screentest` build, run `tools/ui_test.py` (usage is at the top of the file), look at the captured images, then install `panel4` again.
 - `screentest` talks at 460800 baud, `panel4` at 115200.
 - Plain `python` is the Microsoft Store stub here. Use `%LOCALAPPDATA%\Programs\Python\Python312\python.exe`.
-- After changing `salus_config.json`, run `tools/salus_secrets.py`, then build and install.
+- After changing `salus_config.json` or `device_logins.json`, or erasing the flash, run `tools/device_logins.py` with the board on USB. No build is needed.
+- After cloning, turn on the check before each push: `git config core.hooksPath .githooks`.
 
 ## Conventions that differ from defaults
 
@@ -44,7 +52,8 @@ Firmware paths are relative to `grid-light-4inch/`.
 ## Known pitfalls
 
 - Colours in `home.h` and `settings.h` are 24-bit `uint32_t` (`0xRRGGBB`). Do not pass `TFT_*` constants there: `TFT_WHITE` came out cyan.
-- Do not name anything `Network`; it clashes with the ESP32 framework.
+- Do not name anything `Network`, or a file `update.h`; they clash with the ESP32 framework.
+- `verifyRollbackLater` must stay `extern "C"`. Without it a crashing update is never undone; test with a version ending in `.99`, which crashes in the `screentest` build.
 - GPIO 0 (BOOT) is a display data line and GPIO 19/20 are touch and display. Do not use them as a button or for USB.
 - Cloud replies can arrive cut off. Check they are complete before treating data as missing.
 - Serial reads above 460800 baud can drop bytes. Read large flash areas in 1 MB pieces with retries.
