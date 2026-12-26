@@ -232,6 +232,7 @@ static bool updateFromCloud() {
 }
 
 #include "salus.h"
+#include "yasno.h"
 #include "home.h"
 #include "settings.h"
 #include "apps.h"
@@ -242,10 +243,10 @@ static bool updateFromCloud() {
 // ---------- Network task ----------
 // Cloud requests can take many seconds, so they run beside the screen.
 static void networkTask(void *) {
-  uint32_t nextDeye = millis(), nextClimate = millis();
+  uint32_t nextDeye = millis(), nextClimate = millis(), nextSchedule = millis();
   for (;;) {
     if (wifiBusy) { delay(100); continue; }
-    if (refreshNow) { refreshNow = false; nextDeye = nextClimate = millis(); }
+    if (refreshNow) { refreshNow = false; nextDeye = nextClimate = nextSchedule = millis(); }
     if ((int32_t)(millis() - nextDeye) >= 0) {
       bool ok = updateFromCloud();
       if (!ok) Serial.printf("Deye update failed: %s\n", lastError.c_str());
@@ -265,6 +266,16 @@ static void networkTask(void *) {
       homeChanged = true;
       xSemaphoreGive(homeLock);
       nextClimate = millis() + (ok ? POLL_MS : climateLoginRejected ? LOGIN_RETRY_MS : RETRY_MS);
+    }
+    if ((int32_t)(millis() - nextSchedule) >= 0) {
+      bool ok = updateSchedule();
+      if (!ok) Serial.printf("Yasno update failed: %s\n", scheduleError.c_str());
+      xSemaphoreTake(homeLock, portMAX_DELAY);
+      home.schedule = schedule;
+      home.scheduleError = scheduleError;
+      homeChanged = true;
+      xSemaphoreGive(homeLock);
+      nextSchedule = millis() + (ok ? YASNO_POLL_MS : YASNO_RETRY_MS);
     }
     delay(100);
   }
@@ -319,6 +330,8 @@ void setup() {
   xTaskCreatePinnedToCore(networkTask, "network", 16384, nullptr, 1, nullptr, 0);
   if (wifi.ssid.isEmpty()) startScan();
 }
+
+SET_LOOP_TASK_STACK_SIZE(16 * 1024);  // the usual 8 KB is tight for drawing and the schedule
 
 void loop() {
   static time_t shownMinute = 0;

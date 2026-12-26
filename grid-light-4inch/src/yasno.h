@@ -1,0 +1,244 @@
+// Outage schedule from Yasno's public service (no login). The address is set in
+// secrets.h as Yasno's numbers, found with these requests:
+//   .../addresses/v2/cities?regionId=3&dsoId=301&query=NAME
+//   .../addresses/v2/streets?regionId=3&dsoId=301&cityId=..&query=NAME
+//   .../addresses/v2/houses?regionId=3&dsoId=301&cityId=..&streetId=..&query=NUMBER
+// Two sources: the published plan for today and tomorrow, and a usual week. A
+// day the usual week leaves empty means "not known": such days had power cuts.
+#pragma once
+
+// GlobalSign Root R46: the root of app.yasno.ua's HTTPS certificate (valid to 2046).
+static const char YASNO_ROOT_CA[] PROGMEM = R"(
+-----BEGIN CERTIFICATE-----
+MIIFWjCCA0KgAwIBAgISEdK7udcjGJ5AXwqdLdDfJWfRMA0GCSqGSIb3DQEBDAUA
+MEYxCzAJBgNVBAYTAkJFMRkwFwYDVQQKExBHbG9iYWxTaWduIG52LXNhMRwwGgYD
+VQQDExNHbG9iYWxTaWduIFJvb3QgUjQ2MB4XDTE5MDMyMDAwMDAwMFoXDTQ2MDMy
+MDAwMDAwMFowRjELMAkGA1UEBhMCQkUxGTAXBgNVBAoTEEdsb2JhbFNpZ24gbnYt
+c2ExHDAaBgNVBAMTE0dsb2JhbFNpZ24gUm9vdCBSNDYwggIiMA0GCSqGSIb3DQEB
+AQUAA4ICDwAwggIKAoICAQCsrHQy6LNl5brtQyYdpokNRbopiLKkHWPd08EsCVeJ
+OaFV6Wc0dwxu5FUdUiXSE2te4R2pt32JMl8Nnp8semNgQB+msLZ4j5lUlghYruQG
+vGIFAha/r6gjA7aUD7xubMLL1aa7DOn2wQL7Id5m3RerdELv8HQvJfTqa1VbkNud
+316HCkD7rRlr+/fKYIje2sGP1q7Vf9Q8g+7XFkyDRTNrJ9CG0Bwta/OrffGFqfUo
+0q3v84RLHIf8E6M6cqJaESvWJ3En7YEtbWaBkoe0G1h6zD8K+kZPTXhc+CtI4wSE
+y132tGqzZfxCnlEmIyDLPRT5ge1lFgBPGmSXZgjPjHvjK8Cd+RTyG/FWaha/LIWF
+zXg4mutCagI0GIMXTpRW+LaCtfOW3T3zvn8gdz57GSNrLNRyc0NXfeD412lPFzYE
++cCQYDdF3uYM2HSNrpyibXRdQr4G9dlkbgIQrImwTDsHTUB+JMWKmIJ5jqSngiCN
+I/onccnfxkF0oE32kRbcRoxfKWMxWXEM2G/CtjJ9++ZdU6Z+Ffy7dXxd7Pj2Fxzs
+x2sZy/N78CsHpdlseVR2bJ0cpm4O6XkMqCNqo98bMDGfsVR7/mrLZqrcZdCinkqa
+ByFrgY/bxFn63iLABJzjqls2k+g9vXqhnQt2sQvHnf3PmKgGwvgqo6GDoLclcqUC
+4wIDAQABo0IwQDAOBgNVHQ8BAf8EBAMCAYYwDwYDVR0TAQH/BAUwAwEB/zAdBgNV
+HQ4EFgQUA1yrc4GHqMywptWU4jaWSf8FmSwwDQYJKoZIhvcNAQEMBQADggIBAHx4
+7PYCLLtbfpIrXTncvtgdokIzTfnvpCo7RGkerNlFo048p9gkUbJUHJNOxO97k4Vg
+JuoJSOD1u8fpaNK7ajFxzHmuEajwmf3lH7wvqMxX63bEIaZHU1VNaL8FpO7XJqti
+2kM3S+LGteWygxk6x9PbTZ4IevPuzz5i+6zoYMzRx6Fcg0XERczzF2sUyQQCPtIk
+pnnpHs6i58FZFZ8d4kuaPp92CC1r2LpXFNqD6v6MVenQTqnMdzGxRBF6XLE+0xRF
+FRhiJBPSy03OXIPBNvIQtQ6IbbjhVp+J3pZmOUdkLG5NrmJ7v2B0GbhWrJKsFjLt
+rWhV/pi60zTe9Mlhww6G9kuEYO4Ne7UyWHmRVSyBQ7N0H3qqJZ4d16GLuc1CLgSk
+ZoNNiTW2bKg2SnkheCLQQrzRQDGQob4Ez8pn7fXwgNNgyYMqIgXQBztSvwyeqiv5
+u+YfjyW6hY0XHgL+XVAEV8/+LbzvXMAaq7afJMbfc2hIkCwU9D9SGuTSyxTDYWnP
+4vkYxboznxSjBF25cfe1lNj2M8FawTSLfJvdkzrnE6JwYZ+vj+vYxXX4M2bUdGc6
+N3ec592kD3ZDZopD8p/7DEJ4Y9HiD2971KE9dJeFt0g5QdYg/NA6s/rob8SKunE3
+vouXsXgxT7PntgMTzlSdriVZzH81Xwj3QEUxeCp6
+-----END CERTIFICATE-----
+)";
+static const char *YASNO_API = "https://app.yasno.ua/api/blackout-service/public/shutdowns";
+static const uint32_t YASNO_POLL_MS = 300000, YASNO_RETRY_MS = 60000, YASNO_DAILY_MS = 6 * 3600000UL;
+static const uint32_t YASNO_STALE_MS = 3600000;
+
+// ---------- Schedule ----------
+// Power cuts of one day, in minutes from midnight. Neighbours are joined.
+struct DayCuts {
+  uint8_t count = 0;
+  struct { uint16_t from, to; } cut[10];
+  void add(int from, int to) {
+    if (from >= to) return;
+    if (count && cut[count - 1].to >= from) cut[count - 1].to = max<int>(cut[count - 1].to, to);
+    else if (count < 10) cut[count++] = {(uint16_t)from, (uint16_t)to};
+  }
+};
+enum class DayKind : uint8_t { Unknown, Plan, Usual, Emergency };
+struct PlannedDay { char date[11] = ""; DayKind kind = DayKind::Unknown; DayCuts cuts; };
+struct Schedule {
+  bool valid = false;
+  uint32_t fetchedAt = 0;
+  PlannedDay planned[2];  // as published: today and tomorrow
+  DayCuts week[7];        // the usual week, Monday first
+};
+static Schedule schedule;
+static String scheduleError, yasnoGroup;
+
+static DayCuts parseSlots(JsonArrayConst slots) {
+  DayCuts d;
+  for (JsonObjectConst s : slots)
+    if (strcmp(s["type"] | "NotPlanned", "NotPlanned")) d.add(s["start"] | 0, s["end"] | 0);
+  return d;
+}
+
+static void parsePlanned(JsonObjectConst group, Schedule &s) {
+  const char *keys[] = {"today", "tomorrow"};
+  for (int i = 0; i < 2; i++) {
+    JsonObjectConst day = group[keys[i]];
+    PlannedDay p;
+    strlcpy(p.date, day["date"] | "", sizeof p.date);
+    p.cuts = parseSlots(day["slots"]);
+    String status = day["status"] | "";
+    if (status == "EmergencyShutdowns") p.kind = DayKind::Emergency;
+    else if (status == "NoOutages") p.kind = DayKind::Plan;
+    else if (status == "ScheduleApplies" && day["slots"].size()) p.kind = DayKind::Plan;
+    else if (p.cuts.count) p.kind = DayKind::Usual;  // not confirmed yet
+    s.planned[i] = p;
+  }
+}
+
+static void parseWeek(JsonObjectConst group, Schedule &s) {
+  for (int i = 0; i < 7; i++) s.week[i] = parseSlots(group["slots"][String(i)]);
+}
+
+// ---------- What to tell ----------
+enum class Grid { Unknown, Off, On };
+struct Outlook { String label, value, source; };
+
+// Local midnight `days` after the day of `t`, plus some minutes.
+static time_t localTime(time_t t, int days, int minutes = 0) {
+  struct tm d;
+  localtime_r(&t, &d);
+  d.tm_mday += days;
+  d.tm_hour = d.tm_sec = 0;
+  d.tm_min = minutes;
+  d.tm_isdst = -1;
+  return mktime(&d);
+}
+static String clockText(time_t t) {
+  char s[8];
+  struct tm d;
+  localtime_r(&t, &d);
+  strftime(s, sizeof s, "%H:%M", &d);
+  return s;
+}
+
+static Outlook outlook(const Schedule &s, time_t now, Grid grid) {
+  static const int DAYS = 3;
+  struct Cut { time_t from, to; bool usual, open; } cuts[DAYS * 10];
+  DayKind kinds[DAYS];
+  int n = 0;
+  // Today and the next two days: the published plan first, then the usual week.
+  for (int d = 0; d < DAYS; d++) {
+    time_t midnight = localTime(now, d);
+    struct tm t;
+    localtime_r(&midnight, &t);
+    char date[11];
+    strftime(date, sizeof date, "%Y-%m-%d", &t);
+    DayCuts today;
+    kinds[d] = DayKind::Unknown;
+    for (const PlannedDay &p : s.planned)
+      if (!strcmp(p.date, date)) { kinds[d] = p.kind; today = p.cuts; }
+    if (kinds[d] == DayKind::Unknown) {
+      today = s.week[(t.tm_wday + 6) % 7];
+      if (today.count) kinds[d] = DayKind::Usual;
+    }
+    if (kinds[d] == DayKind::Emergency) today = DayCuts();
+    bool usual = kinds[d] == DayKind::Usual;
+    if (n && cuts[n - 1].to == midnight) cuts[n - 1].open = kinds[d] == DayKind::Unknown || kinds[d] == DayKind::Emergency;
+    for (int i = 0; i < today.count; i++) {
+      time_t from = localTime(now, d, today.cut[i].from), to = localTime(now, d, today.cut[i].to);
+      if (n && cuts[n - 1].to == from) { cuts[n - 1].to = to; cuts[n - 1].usual |= usual; }  // over midnight
+      else cuts[n++] = {from, to, usual, false};
+    }
+  }
+  if (n && cuts[n - 1].to == localTime(now, DAYS)) cuts[n - 1].open = true;
+
+  const Cut *next = nullptr, *ended = nullptr;
+  for (int i = 0; i < n; i++) {
+    if (cuts[i].to <= now) ended = &cuts[i];
+    else if (!next) next = &cuts[i];
+  }
+  bool inCut = next && next->from <= now;
+  auto source = [](const Cut *c) { return String(c->usual ? "usual schedule" : "Yasno plan"); };
+  auto at = [](const Cut *c, time_t t) { return (c->usual ? "~" : "") + clockText(t); };
+
+  if (kinds[0] == DayKind::Emergency && !inCut)
+    return {grid == Grid::Off ? "Light expected" : "Power cuts", grid == Grid::Off ? "Time not known" : "Emergency cuts", "no schedule"};
+  if (grid == Grid::Off) {
+    // Cuts often begin a little before their time.
+    if (inCut || (next && next->from - now <= 3600))
+      return {"Light expected", (next->open ? "After " : "At ") + at(next, next->to), source(next)};
+    if (ended && now - ended->to <= 3 * 3600)
+      return {"Light is late", "Due at " + at(ended, ended->to), source(ended)};
+    if (kinds[0] == DayKind::Unknown) return {"Light expected", "Time not known", "no schedule yet"};
+    return {"Light expected", "Time not known", "cut not in schedule"};
+  }
+  if (inCut) return {"Power cut planned", "Now, until " + at(next, next->to), source(next)};
+  if (next) {
+    int days = 0;
+    while (next->from >= localTime(now, days + 1)) days++;
+    if (days < 2 || kinds[1] != DayKind::Unknown)
+      return {days == 0 ? "Next power cut" : days == 1 ? "Power cut tomorrow" : "Cut in two days",
+              at(next, next->from) + " - " + clockText(next->to), source(next)};
+  }
+  if (kinds[0] == DayKind::Plan) return {"Power cuts", ended ? "No more today" : "None today", "Yasno plan"};
+  return {"Power cuts", "Not known", "no schedule yet"};
+}
+
+// ---------- Requests ----------
+static bool yasnoGet(const String &path, JsonDocument &doc, const JsonDocument &filter) {
+  WiFiClientSecure client;
+  client.setCACert(YASNO_ROOT_CA);
+  HTTPClient http;
+  http.setTimeout(20000);
+  if (!http.begin(client, YASNO_API + path)) { scheduleError = "Yasno unreachable"; return false; }
+  int status = http.GET();
+  String reply = http.getString();
+  http.end();
+  // A reply that was cut off fails here too.
+  bool ok = status == 200 && !deserializeJson(doc, reply, DeserializationOption::Filter(filter));
+  if (!ok) {
+    Serial.printf("Yasno -> HTTP %d, %u bytes\n", status, reply.length());
+    scheduleError = status <= 0 ? "Yasno unreachable" : "Yasno error";
+  }
+  return ok;
+}
+
+static bool updateSchedule() {
+  static uint32_t groupAt = 0, weekAt = 0;
+  static bool haveWeek = false;
+  if (WiFi.status() != WL_CONNECTED) { scheduleError = "Wi-Fi not connected"; return false; }
+  const String area = "regionId=" + String(YASNO_REGION) + "&dsoId=" + YASNO_DSO;
+  if (yasnoGroup.isEmpty() || millis() - groupAt > YASNO_DAILY_MS) {  // Yasno may move a house
+    JsonDocument doc, all;
+    all.set(true);
+    bool ok = yasnoGet("/addresses/v2/group?" + area + "&cityId=" + YASNO_CITY + "&streetId=" + YASNO_STREET +
+                       "&houseId=" + YASNO_HOUSE, doc, all) && doc["group"].is<int>();
+    if (ok) {
+      String group = String(doc["group"].as<int>()) + "." + (doc["subgroup"] | 1);
+      if (group != yasnoGroup) haveWeek = false;
+      yasnoGroup = group;
+      groupAt = millis();
+    } else if (yasnoGroup.isEmpty()) {
+      if (scheduleError.isEmpty()) scheduleError = "Yasno error";
+      return false;
+    }
+  }
+  Schedule s = schedule;
+  JsonDocument doc, filter;
+  filter[yasnoGroup] = true;
+  if (!yasnoGet("/regions/" + String(YASNO_REGION) + "/dsos/" + YASNO_DSO + "/planned-outages", doc, filter)) return false;
+  if (doc[yasnoGroup]["today"].isNull()) { scheduleError = "Group not found"; return false; }
+  parsePlanned(doc[yasnoGroup], s);
+  if (!haveWeek || millis() - weekAt > YASNO_DAILY_MS) {
+    JsonDocument week, only;
+    only["*"]["dsos"]["*"]["groups"][yasnoGroup] = true;
+    if (yasnoGet("/probable-outages?" + area, week, only)) {
+      parseWeek(week[String(YASNO_REGION)]["dsos"][String(YASNO_DSO)]["groups"][yasnoGroup], s);
+      haveWeek = true;
+      weekAt = millis();
+    }  // otherwise the published plan still helps
+  }
+  s.valid = true;
+  s.fetchedAt = millis();
+  schedule = s;
+  scheduleError = "";
+  Serial.printf("Yasno group %s: today %d (%d cuts), tomorrow %d (%d cuts), usual week %d %d %d %d %d %d %d\n", yasnoGroup.c_str(),
+                (int)s.planned[0].kind, s.planned[0].cuts.count, (int)s.planned[1].kind, s.planned[1].cuts.count,
+                s.week[0].count, s.week[1].count, s.week[2].count, s.week[3].count, s.week[4].count, s.week[5].count, s.week[6].count);
+  return true;
+}

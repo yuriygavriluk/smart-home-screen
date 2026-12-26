@@ -80,11 +80,87 @@ static Climate fakeClimate(const char *ns, const char *room, const char *target,
   return c;
 }
 
+// Yasno's replies in their real shape, for a day given as "2026-12-24".
+static PlannedDay fakeDay(const char *date, const char *status, const char *slots) {
+  JsonDocument doc;
+  deserializeJson(doc, String("{\"today\":{\"slots\":") + slots + ",\"date\":\"" + date + "T00:00:00+02:00\",\"status\":\"" + status + "\"}}");
+  Schedule s;
+  parsePlanned(doc.as<JsonObjectConst>(), s);
+  return s.planned[0];
+}
+static const char *CUT_13_20 = "[{\"start\":0,\"end\":780,\"type\":\"NotPlanned\"},{\"start\":780,\"end\":960,\"type\":\"Definite\"},"
+                               "{\"start\":960,\"end\":1200,\"type\":\"Definite\"},{\"start\":1200,\"end\":1440,\"type\":\"NotPlanned\"}]";
+static const char *CUT_0_5 = "[{\"start\":0,\"end\":300,\"type\":\"Definite\"},{\"start\":300,\"end\":1440,\"type\":\"NotPlanned\"}]";
+static const char *CUT_19_24 = "[{\"start\":1140,\"end\":1440,\"type\":\"Definite\"}]";
+static const char *CLEAR = "[{\"start\":0,\"end\":1440,\"type\":\"NotPlanned\"}]";
+
+// The usual week as Yasno gave it for this group in December 2026.
+static Schedule usualWeek() {
+  Schedule s;
+  s.valid = true;
+  s.fetchedAt = millis();
+  s.week[3].add(0, 120); s.week[3].add(240, 660); s.week[3].add(780, 1200); s.week[3].add(1320, 1440);
+  s.week[4].add(0, 300); s.week[4].add(420, 840); s.week[4].add(960, 1380);
+  return s;
+}
+static time_t clockTime(int day, int hour, int minute = 0) {
+  struct tm t = {};
+  t.tm_year = 126; t.tm_mon = 11; t.tm_mday = day; t.tm_hour = hour; t.tm_min = minute; t.tm_isdst = -1;
+  return mktime(&t);
+}
+
+static void checkSchedule() {
+  int widest = 0;
+  auto say = [&](const char *what, const Schedule &s, time_t now, Grid g, const char *want) {
+    Outlook o = outlook(s, now, g);
+    check(what, o.label + " | " + o.value + " | " + o.source, want);
+    canvas.loadFont(FONT_TITLE);
+    widest = max(widest, (int)canvas.textWidth(o.value));
+    canvas.loadFont(FONT_TEXT);
+    widest = max(widest, (int)canvas.textWidth(o.label) + 20 + (int)canvas.textWidth(o.source));
+  };
+  Schedule plan = usualWeek(), none, week = usualWeek();  // 21 Dec 2026 is a Monday
+  plan.planned[0] = fakeDay("2026-12-22", "ScheduleApplies", CUT_13_20);
+  plan.planned[1] = fakeDay("2026-12-23", "ScheduleApplies", CUT_0_5);
+  say("cut under way", plan, clockTime(22, 15), Grid::Off, "Light expected | At 20:00 | Yasno plan");
+  say("cut began early", plan, clockTime(22, 12, 20), Grid::Off, "Light expected | At 20:00 | Yasno plan");
+  say("light is late", plan, clockTime(22, 20, 40), Grid::Off, "Light is late | Due at 20:00 | Yasno plan");
+  say("cut out of plan", plan, clockTime(22, 8), Grid::Off, "Light expected | Time not known | cut not in schedule");
+  say("next cut", plan, clockTime(22, 8), Grid::On, "Next power cut | 13:00 - 20:00 | Yasno plan");
+  say("light in spite of the plan", plan, clockTime(22, 15), Grid::On, "Power cut planned | Now, until 20:00 | Yasno plan");
+  say("inverter silent", plan, clockTime(22, 15), Grid::Unknown, "Power cut planned | Now, until 20:00 | Yasno plan");
+  say("tomorrow", plan, clockTime(22, 21), Grid::On, "Power cut tomorrow | 00:00 - 05:00 | Yasno plan");
+  say("after midnight, old reply", plan, clockTime(23, 0, 5), Grid::Off, "Light expected | At 05:00 | Yasno plan");
+  plan.planned[1] = fakeDay("2026-12-23", "WaitingForSchedule", "[]");
+  plan.week[3] = DayCuts();
+  say("last cut of today is over", plan, clockTime(22, 21), Grid::On, "Power cuts | No more today | Yasno plan");
+  plan.planned[1] = fakeDay("2026-12-23", "ScheduleApplies", CUT_0_5);
+  plan.planned[0] = fakeDay("2026-12-22", "ScheduleApplies", CUT_19_24);
+  say("over midnight", plan, clockTime(22, 21), Grid::Off, "Light expected | At 05:00 | Yasno plan");
+  plan.planned[1] = fakeDay("2026-12-23", "WaitingForSchedule", "[]");
+  say("tomorrow not published", plan, clockTime(22, 21), Grid::Off, "Light expected | After 00:00 | Yasno plan");
+  say("usual week", week, clockTime(24, 15), Grid::Off, "Light expected | At ~20:00 | usual schedule");
+  say("usual, over midnight", week, clockTime(24, 23), Grid::Off, "Light expected | At ~05:00 | usual schedule");
+  say("usual, next", week, clockTime(24, 12), Grid::On, "Next power cut | ~13:00 - 20:00 | usual schedule");
+  say("empty day of the usual week, no light", week, clockTime(27, 1), Grid::Off, "Light expected | Time not known | no schedule yet");
+  say("empty day of the usual week, light", week, clockTime(27, 1), Grid::On, "Power cuts | Not known | no schedule yet");
+  say("nothing at all", none, clockTime(27, 1), Grid::On, "Power cuts | Not known | no schedule yet");
+  none.planned[0] = fakeDay("2026-12-27", "WaitingForSchedule", CLEAR);
+  say("clear but not confirmed", none, clockTime(27, 1), Grid::On, "Power cuts | Not known | no schedule yet");
+  none.planned[0] = fakeDay("2026-12-27", "ScheduleApplies", CLEAR);
+  say("clear and confirmed", none, clockTime(27, 1), Grid::On, "Power cuts | None today | Yasno plan");
+  none.planned[0] = fakeDay("2026-12-27", "EmergencyShutdowns", "[]");
+  say("emergency, no light", none, clockTime(27, 1), Grid::Off, "Light expected | Time not known | no schedule");
+  say("emergency, light", none, clockTime(27, 1), Grid::On, "Power cuts | Emergency cuts | no schedule");
+  check("texts fit the wide tile", widest <= 448 - 2 * PAD ? "yes" : "no", "yes");
+}
+
 static void sampleScreens() {
   wifiBusy = true;  // keep live data out
   timeval tv = {1798315758, 0};
   settimeofday(&tv, nullptr);
   checkTimeLeft();
+  checkSchedule();
   const char *names[] = {"on_heating", "off_idle", "battery_low", "stale", "errors"};
   for (int i = 0; i < 5; i++) {
     home = HomeState();
@@ -93,9 +169,17 @@ static void sampleScreens() {
     if (i == 2) { home.deye = fakeDeye("0.00", "0.00", "20", 60, "180"); home.climate = fakeClimate("", "-1050", "500", "0", "1", "1"); }
     if (i == 3) { home.deye = fakeDeye("0.00", "0.00", "50", 7200, "150"); home.climate = fakeClimate("", "5000", "2100", "0", "0", "0"); }
     if (i == 4) { home.deyeError = "No internet on home-network_plus"; home.climateError = "Salus login failed"; }
+    // The made-up date is a Saturday, 26 December, 22:09.
+    home.schedule = usualWeek();
+    if (i == 0) home.schedule.planned[1] = fakeDay("2026-12-27", "ScheduleApplies", CUT_13_20);
+    if (i == 1) { home.schedule.planned[0] = fakeDay("2026-12-26", "ScheduleApplies", CUT_19_24);
+                  home.schedule.planned[1] = fakeDay("2026-12-27", "ScheduleApplies", CUT_0_5); }
+    if (i == 3) home.schedule.planned[0] = fakeDay("2026-12-26", "EmergencyShutdowns", "[]");
+    if (i == 4) { home.schedule = Schedule(); home.scheduleError = "Yasno unreachable"; }
     renderHome();
     dumpCanvas(names[i]);
   }
+  Serial.printf("loop stack never used: %u bytes\n", (unsigned)uxTaskGetStackHighWaterMark(nullptr));
   wifiBusy = false;
   refreshNow = true;
 }
@@ -279,6 +363,7 @@ static void testCommands() {
   }
   else if (cmd == "games") gameTest();
   else if (cmd == "animals") { animalsTest(); Serial.println("DONE"); }
+  else if (cmd == "stack") Serial.printf("loop stack never used: %u bytes\nOK\n", (unsigned)uxTaskGetStackHighWaterMark(nullptr));
   else if (cmd.startsWith("dump ")) dumpCanvas(cmd.substring(5).c_str());
   else if (cmd == "samples") sampleScreens();
   else if (cmd == "finger") ignoreFinger = !ignoreFinger;  // real touches are ignored at first

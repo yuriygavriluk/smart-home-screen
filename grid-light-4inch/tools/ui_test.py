@@ -4,7 +4,7 @@ The board must run the "screentest" build. Uses the pyserial that comes with Pla
   C:\\pio\\penv\\Scripts\\python.exe tools\\ui_test.py OUTDIR step step ...
 
 Steps: reset, log:SECONDS (print the board's messages), tap:X,Y, swipe:X1,Y1,X2,Y2,
-games (check the 2048 rules and save its screens), animals (the same for Animals), dump:NAME (save the
+stack (memory the drawing task never needed), games (check the 2048 rules and save its screens), animals (the same for Animals), dump:NAME (save the
 screen), samples (save the main screen with made-up values), pick:SSID (choose a network
 in the open list), type:TEXT (letters and digits; type:env:VAR reads a password from an
 environment variable, so it is not on the command line).
@@ -60,6 +60,7 @@ for a in sys.argv[2:]:
     if k=='reset': s.rts=True; time.sleep(.1); s.rts=False; s.reset_input_buffer()
     elif k in('wait','log'): log(float(v))
     elif k=='tap': tap(*map(int,v.split(',')))
+    elif k=='stack': send('stack')
     elif k=='swipe': send('swipe '+v.replace(',',' '))
     elif k=='games':
         s.write(b'games\n'); [getdump() for _ in range(4)]

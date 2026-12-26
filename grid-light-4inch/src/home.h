@@ -8,6 +8,8 @@ struct HomeState {
   String   deyeError;
   Climate  climate;
   String   climateError;
+  Schedule schedule;
+  String   scheduleError;
 };
 static HomeState home;
 static SemaphoreHandle_t homeLock = xSemaphoreCreateMutex();
@@ -24,7 +26,8 @@ static const uint32_t C_RED    = 0xCF3F3F;
 static const uint32_t C_GREY   = 0x3B4753;
 static const uint32_t C_WARM   = 0xF0A35A;
 
-static const int TILE_Y = 146, TILE_W = 216, TILE_H = 318, PAD = 20;
+static const int TILE_Y = 112, TILE_W = 216, TILE_H = 236, PAD = 20;
+static const int WIDE_Y = 360, WIDE_H = 104;  // full-width tile at the bottom
 
 static void text(const uint8_t *font, uint32_t color, textdatum_t datum,
                  const String &s, int x, int y) {
@@ -95,16 +98,16 @@ static void drawHeader(time_t now, bool clockOk) {
     strftime(day, sizeof day, "%A", &t);
     strftime(date, sizeof date, "%d %B", &t);
   }
-  text(FONT_CLOCK, C_TEXT, middle_left, clock, 20, 74);
-  text(FONT_TEXT, C_TEXT, middle_right, day, 458, 78);
-  text(FONT_TEXT, C_MUTED, middle_right, date[0] == '0' ? date + 1 : date, 458, 106);
-  drawGear(442, 36);
-  drawAppsButton(382, 36);
+  text(FONT_CLOCK, C_TEXT, middle_left, clock, 18, 54);
+  text(FONT_TEXT, C_TEXT, middle_right, day, 458, 62);
+  text(FONT_TEXT, C_MUTED, middle_right, date[0] == '0' ? date + 1 : date, 458, 88);
+  drawGear(442, 28);
+  drawAppsButton(382, 28);
 }
 
 // Battery charge left, as a bar.
 static void drawBattery(int x, int soc) {
-  const int left = x + PAD, w = TILE_W - 2 * PAD, y = TILE_Y + 270, h = 18;
+  const int left = x + PAD, w = TILE_W - 2 * PAD, y = TILE_Y + 200, h = 18;
   text(FONT_TEXT, C_WHITE, middle_left, "Battery", left, y - 22);
   text(FONT_TEXT, C_WHITE, middle_right, String(soc) + "%", left + w, y - 22);
   canvas.fillSmoothRoundRect(left, y, w, h, h / 2, (uint32_t)0x18222B);
@@ -122,32 +125,39 @@ static String timeLeftText(int soc, float homeAverage) {
   return "~" + String(lroundf(hours)) + " h left";
 }
 
+static long ageOf(const Reading &r, time_t now, bool clockOk) {
+  return clockOk && r.collected ? (long)(now - r.collected) : 0;
+}
+static Grid gridState(const Reading &r, time_t now, bool clockOk) {
+  if (!r.valid || ageOf(r, now, clockOk) > STALE_AFTER_S) return Grid::Unknown;
+  return r.gridVoltage >= GRID_MIN_VOLTAGE && r.gridFrequency >= GRID_MIN_FREQUENCY ? Grid::On : Grid::Off;
+}
+
 static void drawDeye(int x, const HomeState &s, time_t now, bool clockOk) {
   const Reading &r = s.deye;
-  long age = clockOk && r.collected ? (long)(now - r.collected) : 0;
-  bool fresh = r.valid && age <= STALE_AFTER_S;
-  bool gridOn = fresh && r.gridVoltage >= GRID_MIN_VOLTAGE &&
-                r.gridFrequency >= GRID_MIN_FREQUENCY;
+  long age = ageOf(r, now, clockOk);
+  Grid grid = gridState(r, now, clockOk);
+  bool fresh = grid != Grid::Unknown, gridOn = grid == Grid::On;
   uint32_t color = !fresh ? C_GREY : gridOn ? C_GREEN : C_RED;
   int left = x + PAD;
   canvas.fillSmoothRoundRect(x, TILE_Y, TILE_W, TILE_H, 24, color);
-  text(FONT_TEXT, C_WHITE, middle_left, "Deye", left, TILE_Y + 32);
-  text(FONT_TITLE, C_WHITE, middle_left, !fresh ? "No data" : gridOn ? "Grid on" : "No grid", left, TILE_Y + 92);
+  text(FONT_TEXT, C_WHITE, middle_left, "Deye", left, TILE_Y + 28);
+  text(FONT_TITLE, C_WHITE, middle_left, !fresh ? "No data" : gridOn ? "Grid on" : "No grid", left, TILE_Y + 70);
   if (!fresh) {
     String why = s.deyeError.length() ? s.deyeError
                : r.valid ? "Inverter silent, last seen " + ageText(age) : "Asking Deye...";
-    wrappedText(C_WHITE, why, left, TILE_Y + 136);
+    wrappedText(C_WHITE, why, left, TILE_Y + 108);
     return;  // an old battery level would only mislead
   }
-  int y = TILE_Y + 136;
+  int y = TILE_Y + 108;
   if (gridOn) {
     text(FONT_TEXT, C_WHITE, middle_left, String(r.gridVoltage, 0) + " V", left, y);
-    y += 30;
+    y += 28;
   } else {
     String timeLeft = timeLeftText(r.soc, r.homeAverage);
     if (timeLeft.length()) {
       text(FONT_TEXT, C_WHITE, middle_left, timeLeft, left, y);
-      y += 30;
+      y += 28;
     }
   }
   if (clockOk) text(FONT_TEXT, 0xDDE5EA, middle_left, ageText(age), left, y);
@@ -159,21 +169,33 @@ static void drawClimate(int x, const HomeState &s) {
   bool fresh = c.valid && c.online && millis() - c.fetchedAt < STALE_AFTER_S * 1000UL;
   int left = x + PAD, w = TILE_W - 2 * PAD;
   canvas.fillSmoothRoundRect(x, TILE_Y, TILE_W, TILE_H, 24, C_TILE);
-  text(FONT_TEXT, C_MUTED, middle_left, "Temperature", left, TILE_Y + 32);
+  text(FONT_TEXT, C_MUTED, middle_left, "Temperature", left, TILE_Y + 28);
   if (!fresh) {
-    text(FONT_TEMP, C_MUTED, middle_left, "--", left, TILE_Y + 98);
+    text(FONT_TEMP, C_MUTED, middle_left, "--", left, TILE_Y + 84);
     String why = s.climateError.length() ? s.climateError
                : c.valid && !c.online ? "Thermostat offline"
                : c.valid ? "No fresh data" : "Asking Salus...";
-    wrappedText(C_MUTED, why, left, TILE_Y + 156);
+    wrappedText(C_MUTED, why, left, TILE_Y + 136);
     return;
   }
-  text(FONT_TEMP, C_TEXT, middle_left, isnan(c.room) ? String("--") : String(c.room, 1) + "\u00b0", left, TILE_Y + 98);
-  if (c.off) text(FONT_TEXT, C_MUTED, middle_left, "Thermostat off", left, TILE_Y + 156);
-  else if (!isnan(c.target)) text(FONT_TEXT, C_MUTED, middle_left, "Target " + String(c.target, 1) + "\u00b0", left, TILE_Y + 156);
+  text(FONT_TEMP, C_TEXT, middle_left, isnan(c.room) ? String("--") : String(c.room, 1) + "\u00b0", left, TILE_Y + 84);
+  if (c.off) text(FONT_TEXT, C_MUTED, middle_left, "Thermostat off", left, TILE_Y + 136);
+  else if (!isnan(c.target)) text(FONT_TEXT, C_MUTED, middle_left, "Target " + String(c.target, 1) + "\u00b0", left, TILE_Y + 136);
   // Warm pill while the boiler runs, quiet one otherwise.
-  canvas.fillSmoothRoundRect(left, TILE_Y + 246, w, 46, 23, c.heating ? C_WARM : (uint32_t)0x2A3642);
-  text(FONT_TEXT, c.heating ? 0x2B1A08 : C_MUTED, middle_center, c.heating ? "Heating on" : "Heating off", left + w / 2, TILE_Y + 270);
+  canvas.fillSmoothRoundRect(left, TILE_Y + 172, w, 46, 23, c.heating ? C_WARM : (uint32_t)0x2A3642);
+  text(FONT_TEXT, c.heating ? 0x2B1A08 : C_MUTED, middle_center, c.heating ? "Heating on" : "Heating off", left + w / 2, TILE_Y + 195);
+}
+
+// When the light should come back, or when the next power cut is due.
+static void drawSchedule(const HomeState &s, time_t now, bool clockOk) {
+  const int left = 16 + PAD, right = 464 - PAD;
+  Outlook o = {"Power cuts", "No data", s.scheduleError.length() ? s.scheduleError : String("asking Yasno...")};
+  bool fresh = clockOk && s.schedule.valid && millis() - s.schedule.fetchedAt < YASNO_STALE_MS;
+  if (fresh) o = outlook(s.schedule, now, gridState(s.deye, now, clockOk));
+  canvas.fillSmoothRoundRect(16, WIDE_Y, 448, WIDE_H, 24, C_TILE);
+  text(FONT_TEXT, C_MUTED, middle_left, o.label, left, WIDE_Y + 28);
+  text(FONT_TEXT, C_MUTED, middle_right, o.source, right, WIDE_Y + 28);
+  text(FONT_TITLE, fresh ? C_TEXT : C_MUTED, middle_left, o.value, left, WIDE_Y + 69);
 }
 
 static void renderHome() {
@@ -187,5 +209,6 @@ static void renderHome() {
   drawHeader(now, clockOk);
   drawDeye(16, s, now, clockOk);
   drawClimate(248, s);
+  drawSchedule(s, now, clockOk);
   canvas.pushSprite(0, 0);
 }
