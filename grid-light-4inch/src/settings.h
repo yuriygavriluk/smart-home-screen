@@ -3,7 +3,7 @@
 #pragma once
 #include <esp_wifi.h>
 
-enum class View { Home, Settings, Networks, Keyboard, Phone };
+enum class View { Home, Settings, Networks, Keyboard, Phone, Apps, Game };
 static View view = View::Home;
 static bool uiDirty = true;
 static uint32_t lastTouchAt = 0;
@@ -11,6 +11,13 @@ static const uint32_t MENU_TIMEOUT_MS  = 120000;
 static const uint32_t PHONE_TIMEOUT_MS = 300000;
 
 static void openView(View v) { view = v; uiDirty = true; lastTouchAt = millis(); }
+
+// In apps.h.
+static void drawApps();
+static void drawGame();
+static bool drawSlide();
+static void tapApps(int x, int y);
+static void tapGame(int x, int y);
 
 // ---------- Joining a network ----------
 struct WifiLogin { String ssid, password; };
@@ -272,7 +279,8 @@ static void handleTap(int x, int y) {
   uiDirty = true;
   switch (view) {
     case View::Home:
-      if (x > 360 && y < 125) openView(View::Settings);
+      if (y < 125 && x >= 412) openView(View::Settings);
+      else if (y < 125 && x > 320) openView(View::Apps);
       break;
     case View::Settings:
       if (backTapped(x, y)) openView(View::Home);
@@ -303,6 +311,8 @@ static void handleTap(int x, int y) {
     case View::Phone:
       if (backTapped(x, y)) endPhoneSetup(false);
       break;
+    case View::Apps: tapApps(x, y); break;
+    case View::Game: tapGame(x, y); break;
   }
 }
 
@@ -323,12 +333,15 @@ static void updateSettings() {
 
 static void renderSettings() {
   uiDirty = false;
+  if (view == View::Game && drawSlide()) return;
   switch (view) {
     case View::Home:     return;
     case View::Settings: drawSettings(); break;
     case View::Networks: drawNetworks(); break;
     case View::Keyboard: drawKeyboard(); break;
     case View::Phone:    drawPhone(); break;
+    case View::Apps:     drawApps(); break;
+    case View::Game:     drawGame(); break;
   }
   canvas.pushSprite(0, 0);
 }

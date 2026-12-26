@@ -3,7 +3,8 @@ The board must run the "screentest" build. Uses the pyserial that comes with Pla
 
   C:\\pio\\penv\\Scripts\\python.exe tools\\ui_test.py OUTDIR step step ...
 
-Steps: reset, log:SECONDS (print the board's messages), tap:X,Y, dump:NAME (save the
+Steps: reset, log:SECONDS (print the board's messages), tap:X,Y, swipe:X1,Y1,X2,Y2,
+games (check the 2048 rules and save its screens), dump:NAME (save the
 screen), samples (save the main screen with made-up values), pick:SSID (choose a network
 in the open list), type:TEXT (letters and digits; type:env:VAR reads a password from an
 environment variable, so it is not on the command line).
@@ -38,8 +39,9 @@ def getdump():
             except ValueError: print('   ',l[:150])
         elif l: print('   ',l[:170])
     print('DUMP TIMEOUT')
-def tap(x,y,wait=30):
-    s.write(f'tap {x} {y}\n'.encode()); t=time.time()
+def tap(x,y,wait=30): send(f'tap {x} {y}',wait)
+def send(cmd,wait=30):
+    s.write((cmd+'\n').encode()); t=time.time()
     while time.time()-t<wait:
         l=line()
         if l=='OK': return
@@ -58,6 +60,9 @@ for a in sys.argv[2:]:
     if k=='reset': s.rts=True; time.sleep(.1); s.rts=False; s.reset_input_buffer()
     elif k in('wait','log'): log(float(v))
     elif k=='tap': tap(*map(int,v.split(',')))
+    elif k=='swipe': send('swipe '+v.replace(',',' '))
+    elif k=='games':
+        s.write(b'games\n'); [getdump() for _ in range(4)]
     elif k=='dump': time.sleep(.3); s.write(f'dump {v}\n'.encode()); getdump()
     elif k=='type': typ(v)
     elif k=='pick':

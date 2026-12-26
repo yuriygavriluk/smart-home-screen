@@ -234,6 +234,7 @@ static bool updateFromCloud() {
 #include "salus.h"
 #include "home.h"
 #include "settings.h"
+#include "apps.h"
 #ifdef SCREEN_TEST
 #include "screentest.h"
 #endif
@@ -328,9 +329,9 @@ void loop() {
   if (tft.getTouch(&x, &y)) {
 #ifdef SCREEN_TEST
     if (!pressed) Serial.printf("finger %d,%d%s\n", (int)x, (int)y, ignoreFinger ? " ignored" : "");
-    if (!pressed && !ignoreFinger) handleTap(x, y);
+    if (!ignoreFinger) pressed ? touchMove(x, y) : touchDown(x, y);
 #else
-    if (!pressed) handleTap(x, y);
+    pressed ? touchMove(x, y) : touchDown(x, y);
 #endif
     pressed = true;
     releasedAt = millis();
@@ -344,6 +345,7 @@ void loop() {
   checkSerialWifi();
 #endif
   updateSettings();
+  saveBest();
 
   // Keep trying the saved network, for example while the router restarts.
   if (WiFi.status() == WL_CONNECTED || wifiBusy) lastJoin = millis();

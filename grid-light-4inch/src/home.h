@@ -80,6 +80,12 @@ static void drawGear(int x, int y) {
   canvas.fillSmoothCircle(x, y, 5, C_BG);
 }
 
+// The button that opens the apps.
+static void drawAppsButton(int x, int y) {
+  for (int i = 0; i < 4; i++)
+    canvas.fillSmoothRoundRect(x - 14 + (i % 2) * 16, y - 14 + (i / 2) * 16, 12, 12, 3, C_MUTED);
+}
+
 static void drawHeader(time_t now, bool clockOk) {
   char clock[8] = "--:--", day[16] = "", date[16] = "";
   if (clockOk) {
@@ -93,6 +99,7 @@ static void drawHeader(time_t now, bool clockOk) {
   text(FONT_TEXT, C_TEXT, middle_right, day, 458, 78);
   text(FONT_TEXT, C_MUTED, middle_right, date[0] == '0' ? date + 1 : date, 458, 106);
   drawGear(442, 36);
+  drawAppsButton(382, 36);
 }
 
 // Battery charge left, as a bar.

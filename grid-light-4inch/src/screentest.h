@@ -100,13 +100,92 @@ static void sampleScreens() {
   refreshNow = true;
 }
 
+static void checkLine(const char *what, std::initializer_list<uint8_t> row, int dir, const char *want) {
+  uint8_t from[16] = {}, out[16], to[16];
+  uint32_t points;
+  std::copy(row.begin(), row.end(), from);
+  bool moved = slide(from, dir, out, to, points);
+  check(what, String(out[0]) + out[1] + out[2] + out[3] + " " + points + (moved ? " moved" : " still"), want);
+}
+
+// Rules, whole random games, and the game's screens. Leaves a new game behind.
+static void gameTest() {
+  checkLine("2 2 2 2 joins in pairs", {1, 1, 1, 1}, TO_LEFT, "2200 8 moved");
+  checkLine("2 2 4 joins once", {1, 1, 2, 0}, TO_LEFT, "2200 4 moved");
+  checkLine("2 2 2 to the right", {1, 1, 1, 0}, TO_RIGHT, "0012 4 moved");
+  checkLine("gap between equals", {3, 0, 0, 3}, TO_LEFT, "4000 16 moved");
+  checkLine("nothing to do", {1, 2, 1, 2}, TO_LEFT, "1212 0 still");
+  checkLine("already there", {1, 0, 0, 0}, TO_UP, "1000 0 still");
+  uint32_t oldBest = best;
+  int bad = 0, moves = 0;
+  for (int g = 0; g < 200; g++) {
+    newGame();
+    while (notice != Notice::Over && moves < 200000) {
+      uint32_t before = 0, after = 0;
+      for (uint8_t c : cells) before += c ? 1UL << c : 0;
+      notice = Notice::None;
+      play(random(4));
+      if (!sliding) continue;
+      moves++;
+      for (uint8_t c : cells) after += c ? 1UL << c : 0;
+      if (after != before + 2 && after != before + 4) bad++;
+    }
+    for (uint8_t c : cells) if (!c) bad++;  // a lost board is full
+  }
+  Serial.printf("200 games, %d moves\n", moves);
+  check("random games keep the rules", String(bad), "0");
+  const char *names[] = {"game_all_tiles", "game_won", "game_over"};
+  for (int i = 0; i < 3; i++) {
+    newGame();
+    for (int k = 0; k < 16; k++) cells[k] = k + 1;
+    score = 123456;
+    best = 234567;
+    if (i) notice = i == 1 ? Notice::Won : Notice::Over;
+    drawGame();
+    dumpCanvas(names[i]);
+  }
+  newGame();
+  memset(cells, 0, 16);
+  for (int i = 0; i < 16; i++) if (i % 4 != 1) cells[i] = 5;  // the most that can move
+  memcpy(cellsBefore, cells, 16);
+  uint8_t out[16];
+  uint32_t points;
+  slide(cellsBefore, TO_LEFT, out, movedTo, points);
+  uint32_t t0 = millis();
+  drawGame();
+  uint32_t t1 = millis();
+  canvas.pushSprite(0, 0);
+  uint32_t t2 = millis();
+  sliding = slidingRows = true;
+  movedAt = millis() - 25;
+  drawSlide();
+  Serial.printf("whole screen: draw %lu ms, show %lu ms; slide step, all rows: %lu ms\n",
+                (unsigned long)(t1 - t0), (unsigned long)(t2 - t1), (unsigned long)(millis() - t2));
+  dumpCanvas("game_sliding");
+  newGame();
+  best = oldBest;
+  uiDirty = true;
+}
+
 static bool ignoreFinger = true;
 
 static void testCommands() {
   if (!Serial.available()) return;
   String cmd = Serial.readStringUntil('\n');
-  int x, y;
-  if (sscanf(cmd.c_str(), "tap %d %d", &x, &y) == 2) { handleTap(x, y); Serial.println("OK"); }
+  int x, y, x2, y2;
+  if (sscanf(cmd.c_str(), "tap %d %d", &x, &y) == 2) { touchDown(x, y); Serial.println("OK"); }
+  else if (sscanf(cmd.c_str(), "swipe %d %d %d %d", &x, &y, &x2, &y2) == 4) {
+    touchDown(x, y);
+    for (int i = 1; i <= 10; i++) touchMove(x + (x2 - x) * i / 10, y + (y2 - y) * i / 10);
+    String s;
+    for (uint8_t c : cells) s += String(c) + " ";
+    int steps = 0;
+    uint32_t t = millis();
+    while (sliding) { renderSettings(); steps++; }
+    if (steps) Serial.printf("%d steps in %lu ms\n", steps, (unsigned long)(millis() - t));
+    Serial.printf("board %sscore %lu best %lu\nOK\n", s.c_str(), (unsigned long)score, (unsigned long)best);
+  }
+  else if (cmd == "games") gameTest();
   else if (cmd.startsWith("dump ")) dumpCanvas(cmd.substring(5).c_str());
   else if (cmd == "samples") sampleScreens();
   else if (cmd == "finger") ignoreFinger = !ignoreFinger;  // real touches are ignored at first
