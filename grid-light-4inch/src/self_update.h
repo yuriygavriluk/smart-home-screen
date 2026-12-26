@@ -12,7 +12,7 @@
 #include "version.h"
 
 static const char *PRODUCT = "smart-home-4848s040";  // other devices' files are refused
-static String updateSite = "https://github.com/OWNER/REPO/releases";
+static String updateSite = "https://github.com/yuriygavriluk/smart-home-screen/releases";
 static const char UPDATE_KEY[] = R"(
 -----BEGIN PUBLIC KEY-----
 MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE6NeOgl33LQzP9+1aWr268dpzCHc4
