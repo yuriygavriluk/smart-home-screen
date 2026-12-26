@@ -3,6 +3,8 @@
 // Shows the time and one tile per device, refreshed once a minute:
 //   Deye         green = grid power, red = no grid, grey = no fresh data,
 //                plus a bar with the battery charge left   (Deye Cloud)
+//   Home use     power used now and energy used today; solar too, once the
+//                inverter has recorded any                 (Deye Cloud)
 //   Temperature  room temperature and whether heating is on (Salus RT310i)
 // The tiles are drawn in home.h, the thermostat is read in salus.h.
 //
@@ -50,6 +52,10 @@ struct Reading {
   float  gridVoltage = 0;
   float  gridFrequency = 0;
   int    soc = -1;
+  float  homePower = NAN;     // W, what the home uses now
+  float  homeToday = NAN;     // kWh used today
+  float  solarPower = NAN;    // W
+  float  solarTotal = NAN;    // kWh since installation
   time_t collected = 0;   // when the inverter took the reading (Unix time)
 };
 static Reading last;
@@ -155,15 +161,14 @@ static bool deyeFindInverter() {
   return false;
 }
 
-static bool deyeRead(Reading &r) {
-  JsonDocument doc;
-  String body = "{\"deviceList\":[\"" + inverterSn + "\"]}";
-  if (!deyePost("/device/latest", body, doc)) return false;
-  JsonObject dev = doc["deviceDataList"][0];
-  if (dev.isNull()) {
-    lastError = "No inverter data";
-    return false;
-  }
+// NAN unless the whole text is a number: an empty value must not become 0.
+static float deyeNumber(const String &s) {
+  char *end;
+  float v = strtof(s.c_str(), &end);
+  return end == s.c_str() || *end || !isfinite(v) ? NAN : v;
+}
+
+static bool parseReading(JsonObject dev, Reading &r) {
   r = Reading();
   r.collected = dev["collectionTime"] | 0L;
   bool haveV = false, haveF = false;
@@ -173,6 +178,10 @@ static bool deyeRead(Reading &r) {
     if (key == "gridVoltageL1l2") { r.gridVoltage = value.toFloat(); haveV = true; }
     else if (key == "gridFrequency") { r.gridFrequency = value.toFloat(); haveF = true; }
     else if (key == "soc") r.soc = value.toInt();
+    else if (key == "totalConsumptionPower") r.homePower = deyeNumber(value);
+    else if (key == "dailyConsumption") r.homeToday = deyeNumber(value);
+    else if (key == "totalDcInputPower") r.solarPower = deyeNumber(value);
+    else if (key == "cumulativeProductionActive") r.solarTotal = deyeNumber(value);
   }
   if (!haveV || !haveF) {
     lastError = "Grid values missing";
@@ -180,6 +189,18 @@ static bool deyeRead(Reading &r) {
   }
   r.valid = true;
   return true;
+}
+
+static bool deyeRead(Reading &r) {
+  JsonDocument doc;
+  String body = "{\"deviceList\":[\"" + inverterSn + "\"]}";
+  if (!deyePost("/device/latest", body, doc)) return false;
+  JsonObject dev = doc["deviceDataList"][0];
+  if (dev.isNull()) {
+    lastError = "No inverter data";
+    return false;
+  }
+  return parseReading(dev, r);
 }
 
 // One full update: log in and find the inverter if needed, then read it.
@@ -194,8 +215,10 @@ static bool updateFromCloud() {
   if (!deyeRead(r)) return false;
   last = r;
   lastError = "";
-  Serial.printf("Grid %.1f V %.2f Hz, battery %d%%, collected %ld\n",
-                r.gridVoltage, r.gridFrequency, r.soc, (long)r.collected);
+  Serial.printf("Grid %.1f V %.2f Hz, battery %d%%, home %.0f W, today %.1f kWh, "
+                "solar %.0f W, collected %ld\n",
+                r.gridVoltage, r.gridFrequency, r.soc, r.homePower, r.homeToday,
+                r.solarPower, (long)r.collected);
   return true;
 }
 

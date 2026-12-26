@@ -69,4 +69,4 @@ for a in sys.argv[2:]:
         for _ in range(i//5): tap(350,440)
         tap(200,105+(i%5)*66)
     elif k=='samples':
-        s.write(b'samples\n'); [getdump() for _ in range(5)]
+        s.write(b'samples\n'); [getdump() for _ in range(6)]
