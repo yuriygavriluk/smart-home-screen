@@ -3,6 +3,7 @@
 // Shows the time and one tile per device, refreshed once a minute:
 //   Deye         green = grid power, red = no grid, grey = no fresh data,
 //                plus a bar with the battery charge left   (Deye Cloud)
+//                and, without grid, about how long it will last
 //   Temperature  room temperature and whether heating is on (Salus RT310i)
 // The tiles are drawn in home.h, the thermostat is read in salus.h.
 //
@@ -35,6 +36,14 @@ static const long  STALE_AFTER_S     = 20 * 60; // older inverter data counts as
 static const float GRID_MIN_VOLTAGE   = 180.0f;  // V
 static const float GRID_MIN_FREQUENCY = 45.0f;   // Hz
 
+// Battery time left. Fitted to 33 power cuts of this home, 13-26 Dec 2026
+// (100 Ah battery): the charge falls faster than the home's use alone explains,
+// because the inverter itself draws power too.
+static const float BATTERY_WH_PER_PERCENT = 50.0f;
+static const float INVERTER_OWN_USE_W     = 70.0f;
+static const int   BATTERY_RESERVE        = 20;     // %, assumed shut-off; Deye Cloud does not report it
+static const float HOME_AVERAGE_S         = 3600;   // smooths out kettles and pumps
+
 static LGFX tft;
 static LGFX_Sprite canvas(&tft);  // drawn off-screen first, so updates do not flicker
 static WiFiManager wm;
@@ -50,6 +59,8 @@ struct Reading {
   float  gridVoltage = 0;
   float  gridFrequency = 0;
   int    soc = -1;
+  float  homePower = NAN;     // W, what the home uses now
+  float  homeAverage = NAN;   // W, over about the last hour
   time_t collected = 0;   // when the inverter took the reading (Unix time)
 };
 static Reading last;
@@ -155,15 +166,14 @@ static bool deyeFindInverter() {
   return false;
 }
 
-static bool deyeRead(Reading &r) {
-  JsonDocument doc;
-  String body = "{\"deviceList\":[\"" + inverterSn + "\"]}";
-  if (!deyePost("/device/latest", body, doc)) return false;
-  JsonObject dev = doc["deviceDataList"][0];
-  if (dev.isNull()) {
-    lastError = "No inverter data";
-    return false;
-  }
+// NAN unless the whole text is a number: an empty value must not become 0.
+static float deyeNumber(const String &s) {
+  char *end;
+  float v = strtof(s.c_str(), &end);
+  return end == s.c_str() || *end || !isfinite(v) ? NAN : v;
+}
+
+static bool parseReading(JsonObject dev, Reading &r) {
   r = Reading();
   r.collected = dev["collectionTime"] | 0L;
   bool haveV = false, haveF = false;
@@ -173,6 +183,7 @@ static bool deyeRead(Reading &r) {
     if (key == "gridVoltageL1l2") { r.gridVoltage = value.toFloat(); haveV = true; }
     else if (key == "gridFrequency") { r.gridFrequency = value.toFloat(); haveF = true; }
     else if (key == "soc") r.soc = value.toInt();
+    else if (key == "totalConsumptionPower") r.homePower = deyeNumber(value);
   }
   if (!haveV || !haveF) {
     lastError = "Grid values missing";
@@ -180,6 +191,26 @@ static bool deyeRead(Reading &r) {
   }
   r.valid = true;
   return true;
+}
+
+static bool deyeRead(Reading &r) {
+  JsonDocument doc;
+  String body = "{\"deviceList\":[\"" + inverterSn + "\"]}";
+  if (!deyePost("/device/latest", body, doc)) return false;
+  JsonObject dev = doc["deviceDataList"][0];
+  if (dev.isNull()) {
+    lastError = "No inverter data";
+    return false;
+  }
+  return parseReading(dev, r);
+}
+
+// Running average of the home's use, given the reading before this one.
+static float homeAverage(const Reading &before, const Reading &r) {
+  if (isnan(r.homePower)) return before.homeAverage;
+  if (isnan(before.homeAverage)) return r.homePower;
+  float seconds = constrain((long)(r.collected - before.collected), 0L, 3L * 3600);
+  return before.homeAverage + (1 - expf(-seconds / HOME_AVERAGE_S)) * (r.homePower - before.homeAverage);
 }
 
 // One full update: log in and find the inverter if needed, then read it.
@@ -192,10 +223,11 @@ static bool updateFromCloud() {
   if (inverterSn.isEmpty() && !deyeFindInverter()) return false;
   Reading r;
   if (!deyeRead(r)) return false;
+  r.homeAverage = homeAverage(last, r);
   last = r;
   lastError = "";
-  Serial.printf("Grid %.1f V %.2f Hz, battery %d%%, collected %ld\n",
-                r.gridVoltage, r.gridFrequency, r.soc, (long)r.collected);
+  Serial.printf("Grid %.1f V %.2f Hz, battery %d%%, home %.0f W (average %.0f), collected %ld\n",
+                r.gridVoltage, r.gridFrequency, r.soc, r.homePower, r.homeAverage, (long)r.collected);
   return true;
 }
 

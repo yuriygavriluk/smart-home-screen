@@ -20,14 +20,47 @@ static void dumpCanvas(const char *name) {
   Serial.println("END");
 }
 
-static Reading fakeDeye(float volts, float hz, int soc, long ageSeconds) {
+// Deye reply in the shape Deye Cloud uses; a null value is left out.
+static Reading fakeDeye(const char *volts, const char *hz, const char *soc, long ageSeconds,
+                        const char *homeWatts) {
+  JsonDocument doc;
+  doc["collectionTime"] = (long)time(nullptr) - ageSeconds;
+  const char *a[][2] = {{"gridVoltageL1l2", volts}, {"gridFrequency", hz}, {"soc", soc},
+                        {"totalConsumptionPower", homeWatts}};
+  for (auto &kv : a) {
+    if (!kv[1]) continue;
+    JsonObject o = doc["dataList"].add<JsonObject>();
+    o["key"] = kv[0];
+    o["value"] = kv[1];
+  }
   Reading r;
-  r.valid = true;
-  r.gridVoltage = volts;
-  r.gridFrequency = hz;
-  r.soc = soc;
-  r.collected = time(nullptr) - ageSeconds;
+  parseReading(doc.as<JsonObject>(), r);
+  r.homeAverage = homeAverage(Reading(), r);
   return r;
+}
+
+static void check(const char *what, const String &got, const char *want) {
+  Serial.printf("CHECK %s %s: got \"%s\", want \"%s\"\n", got == want ? "ok" : "FAILED", what, got.c_str(), want);
+}
+static void checkTimeLeft() {
+  check("64% at 200 W in all", timeLeftText(84, 130), "~16 h left");
+  check("25% at 250 W in all", timeLeftText(45, 180), "~5 h left");
+  check("idle home", timeLeftText(100, 0), "~57 h left");
+  check("half an hour", timeLeftText(23, 230), "~30 min left");
+  check("longest text", timeLeftText(26, 140), "~90 min left");
+  check("very short", timeLeftText(21, 3000), "~10 min left");
+  check("at the reserve", timeLeftText(20, 100), "Battery low");
+  check("no charge value", timeLeftText(-1, 100), "");
+  check("empty use value", timeLeftText(84, fakeDeye("0", "0", "84", 60, "").homeAverage), "");
+  check("missing use value", timeLeftText(84, fakeDeye("0", "0", "84", 60, nullptr).homeAverage), "");
+  // A 2 kW kettle for one 5-minute reading must not halve a 100 W average's estimate.
+  Reading before = fakeDeye("0", "0", "84", 300, "100"), kettle = fakeDeye("0", "0", "84", 0, "2000");
+  check("average after a kettle", String(homeAverage(before, kettle), 0), "252");
+  check("same reading again", String(homeAverage(kettle, kettle), 0), "2000");
+  Reading blank = fakeDeye("0", "0", "84", 0, "");
+  check("average kept without a value", String(homeAverage(before, blank), 0), "100");
+  canvas.loadFont(FONT_TEXT);
+  check("text fits the tile", canvas.textWidth(timeLeftText(26, 140)) <= TILE_W - 2 * PAD ? "yes" : "no", "yes");
 }
 
 // Thermostat reply in the shape the Salus cloud uses, with made-up values.
@@ -51,13 +84,14 @@ static void sampleScreens() {
   wifiBusy = true;  // keep live data out
   timeval tv = {1798315758, 0};
   settimeofday(&tv, nullptr);
-  const char *names[] = {"on_heating", "off_idle", "full_cold", "stale", "errors"};
+  checkTimeLeft();
+  const char *names[] = {"on_heating", "off_idle", "battery_low", "stale", "errors"};
   for (int i = 0; i < 5; i++) {
     home = HomeState();
-    if (i == 0) { home.deye = fakeDeye(232.8, 50, 84, 60); home.climate = fakeClimate("", "2150", "2200", "1", "0", "1"); }
-    if (i == 1) { home.deye = fakeDeye(0, 0, 23, 200); home.climate = fakeClimate("ns1:", "2230", "2100", "0", "0", "1"); }
-    if (i == 2) { home.deye = fakeDeye(228, 50, 100, 60); home.climate = fakeClimate("", "-1050", "500", "0", "1", "1"); }
-    if (i == 3) { home.deye = fakeDeye(231, 50, 3, 7200); home.climate = fakeClimate("", "5000", "2100", "0", "0", "0"); }
+    if (i == 0) { home.deye = fakeDeye("232.80", "50.00", "84", 60, "106"); home.climate = fakeClimate("", "2150", "2200", "1", "0", "1"); }
+    if (i == 1) { home.deye = fakeDeye("0.00", "0.00", "26", 200, "140"); home.climate = fakeClimate("ns1:", "2230", "2100", "0", "0", "1"); }
+    if (i == 2) { home.deye = fakeDeye("0.00", "0.00", "20", 60, "180"); home.climate = fakeClimate("", "-1050", "500", "0", "1", "1"); }
+    if (i == 3) { home.deye = fakeDeye("0.00", "0.00", "50", 7200, "150"); home.climate = fakeClimate("", "5000", "2100", "0", "0", "0"); }
     if (i == 4) { home.deyeError = "No internet on home-network_plus"; home.climateError = "Salus login failed"; }
     renderHome();
     dumpCanvas(names[i]);

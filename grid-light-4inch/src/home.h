@@ -105,6 +105,16 @@ static void drawBattery(int x, int soc) {
   if (soc > 0) canvas.fillSmoothRoundRect(left, y, max(fill, h), h, h / 2, (uint32_t)0xFFFFFF);
 }
 
+// About how long the battery lasts at the recent use. Empty when unknown.
+static String timeLeftText(int soc, float homeAverage) {
+  if (soc < 0 || isnan(homeAverage)) return "";
+  if (soc <= BATTERY_RESERVE) return "Battery low";
+  float hours = (soc - BATTERY_RESERVE) * BATTERY_WH_PER_PERCENT /
+                (max(homeAverage, 0.0f) + INVERTER_OWN_USE_W);
+  if (hours < 1.5f) return "~" + String(max(1L, lroundf(hours * 6)) * 10) + " min left";
+  return "~" + String(lroundf(hours)) + " h left";
+}
+
 static void drawDeye(int x, const HomeState &s, time_t now, bool clockOk) {
   const Reading &r = s.deye;
   long age = clockOk && r.collected ? (long)(now - r.collected) : 0;
@@ -126,6 +136,12 @@ static void drawDeye(int x, const HomeState &s, time_t now, bool clockOk) {
   if (gridOn) {
     text(FONT_TEXT, C_WHITE, middle_left, String(r.gridVoltage, 0) + " V", left, y);
     y += 30;
+  } else {
+    String timeLeft = timeLeftText(r.soc, r.homeAverage);
+    if (timeLeft.length()) {
+      text(FONT_TEXT, C_WHITE, middle_left, timeLeft, left, y);
+      y += 30;
+    }
   }
   if (clockOk) text(FONT_TEXT, 0xDDE5EA, middle_left, ageText(age), left, y);
   if (r.soc >= 0) drawBattery(x, r.soc);
