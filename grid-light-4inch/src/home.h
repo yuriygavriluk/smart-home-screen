@@ -24,8 +24,7 @@ static const uint32_t C_RED    = 0xCF3F3F;
 static const uint32_t C_GREY   = 0x3B4753;
 static const uint32_t C_WARM   = 0xF0A35A;
 
-static const int TILE_Y = 112, TILE_W = 216, TILE_H = 236, PAD = 20;
-static const int WIDE_Y = 360, WIDE_H = 104;  // full-width tile at the bottom
+static const int TILE_Y = 146, TILE_W = 216, TILE_H = 318, PAD = 20;
 
 static void text(const uint8_t *font, uint32_t color, textdatum_t datum,
                  const String &s, int x, int y) {
@@ -90,15 +89,15 @@ static void drawHeader(time_t now, bool clockOk) {
     strftime(day, sizeof day, "%A", &t);
     strftime(date, sizeof date, "%d %B", &t);
   }
-  text(FONT_CLOCK, C_TEXT, middle_left, clock, 18, 54);
-  text(FONT_TEXT, C_TEXT, middle_right, day, 458, 62);
-  text(FONT_TEXT, C_MUTED, middle_right, date[0] == '0' ? date + 1 : date, 458, 88);
-  drawGear(442, 28);
+  text(FONT_CLOCK, C_TEXT, middle_left, clock, 20, 74);
+  text(FONT_TEXT, C_TEXT, middle_right, day, 458, 78);
+  text(FONT_TEXT, C_MUTED, middle_right, date[0] == '0' ? date + 1 : date, 458, 106);
+  drawGear(442, 36);
 }
 
 // Battery charge left, as a bar.
 static void drawBattery(int x, int soc) {
-  const int left = x + PAD, w = TILE_W - 2 * PAD, y = TILE_Y + 194, h = 18;
+  const int left = x + PAD, w = TILE_W - 2 * PAD, y = TILE_Y + 270, h = 18;
   text(FONT_TEXT, C_WHITE, middle_left, "Battery", left, y - 22);
   text(FONT_TEXT, C_WHITE, middle_right, String(soc) + "%", left + w, y - 22);
   canvas.fillSmoothRoundRect(left, y, w, h, h / 2, (uint32_t)0x18222B);
@@ -106,33 +105,29 @@ static void drawBattery(int x, int soc) {
   if (soc > 0) canvas.fillSmoothRoundRect(left, y, max(fill, h), h, h / 2, (uint32_t)0xFFFFFF);
 }
 
-static long ageOf(const Reading &r, time_t now, bool clockOk) {
-  return clockOk && r.collected ? (long)(now - r.collected) : 0;
-}
-static bool isFresh(const Reading &r, time_t now, bool clockOk) {
-  return r.valid && ageOf(r, now, clockOk) <= STALE_AFTER_S;
-}
-
 static void drawDeye(int x, const HomeState &s, time_t now, bool clockOk) {
   const Reading &r = s.deye;
-  long age = ageOf(r, now, clockOk);
-  bool fresh = isFresh(r, now, clockOk);
+  long age = clockOk && r.collected ? (long)(now - r.collected) : 0;
+  bool fresh = r.valid && age <= STALE_AFTER_S;
   bool gridOn = fresh && r.gridVoltage >= GRID_MIN_VOLTAGE &&
                 r.gridFrequency >= GRID_MIN_FREQUENCY;
   uint32_t color = !fresh ? C_GREY : gridOn ? C_GREEN : C_RED;
   int left = x + PAD;
   canvas.fillSmoothRoundRect(x, TILE_Y, TILE_W, TILE_H, 24, color);
-  text(FONT_TEXT, C_WHITE, middle_left, "Deye", left, TILE_Y + 28);
-  text(FONT_TITLE, C_WHITE, middle_left, !fresh ? "No data" : gridOn ? "Grid on" : "No grid", left, TILE_Y + 74);
+  text(FONT_TEXT, C_WHITE, middle_left, "Deye", left, TILE_Y + 32);
+  text(FONT_TITLE, C_WHITE, middle_left, !fresh ? "No data" : gridOn ? "Grid on" : "No grid", left, TILE_Y + 92);
   if (!fresh) {
     String why = s.deyeError.length() ? s.deyeError
                : r.valid ? "Inverter silent, last seen " + ageText(age) : "Asking Deye...";
-    wrappedText(C_WHITE, why, left, TILE_Y + 114);
+    wrappedText(C_WHITE, why, left, TILE_Y + 136);
     return;  // an old battery level would only mislead
   }
-  String details = gridOn ? String(r.gridVoltage, 0) + " V" : String();
-  if (clockOk) details += (gridOn ? ", " : "") + ageText(age);
-  text(FONT_TEXT, C_WHITE, middle_left, details, left, TILE_Y + 114);
+  int y = TILE_Y + 136;
+  if (gridOn) {
+    text(FONT_TEXT, C_WHITE, middle_left, String(r.gridVoltage, 0) + " V", left, y);
+    y += 30;
+  }
+  if (clockOk) text(FONT_TEXT, 0xDDE5EA, middle_left, ageText(age), left, y);
   if (r.soc >= 0) drawBattery(x, r.soc);
 }
 
@@ -141,63 +136,21 @@ static void drawClimate(int x, const HomeState &s) {
   bool fresh = c.valid && c.online && millis() - c.fetchedAt < STALE_AFTER_S * 1000UL;
   int left = x + PAD, w = TILE_W - 2 * PAD;
   canvas.fillSmoothRoundRect(x, TILE_Y, TILE_W, TILE_H, 24, C_TILE);
-  text(FONT_TEXT, C_MUTED, middle_left, "Temperature", left, TILE_Y + 28);
+  text(FONT_TEXT, C_MUTED, middle_left, "Temperature", left, TILE_Y + 32);
   if (!fresh) {
-    text(FONT_TEMP, C_MUTED, middle_left, "--", left, TILE_Y + 84);
+    text(FONT_TEMP, C_MUTED, middle_left, "--", left, TILE_Y + 98);
     String why = s.climateError.length() ? s.climateError
                : c.valid && !c.online ? "Thermostat offline"
                : c.valid ? "No fresh data" : "Asking Salus...";
-    wrappedText(C_MUTED, why, left, TILE_Y + 136);
+    wrappedText(C_MUTED, why, left, TILE_Y + 156);
     return;
   }
-  text(FONT_TEMP, C_TEXT, middle_left, isnan(c.room) ? String("--") : String(c.room, 1) + "\u00b0", left, TILE_Y + 84);
-  if (c.off) text(FONT_TEXT, C_MUTED, middle_left, "Thermostat off", left, TILE_Y + 136);
-  else if (!isnan(c.target)) text(FONT_TEXT, C_MUTED, middle_left, "Target " + String(c.target, 1) + "\u00b0", left, TILE_Y + 136);
+  text(FONT_TEMP, C_TEXT, middle_left, isnan(c.room) ? String("--") : String(c.room, 1) + "\u00b0", left, TILE_Y + 98);
+  if (c.off) text(FONT_TEXT, C_MUTED, middle_left, "Thermostat off", left, TILE_Y + 156);
+  else if (!isnan(c.target)) text(FONT_TEXT, C_MUTED, middle_left, "Target " + String(c.target, 1) + "\u00b0", left, TILE_Y + 156);
   // Warm pill while the boiler runs, quiet one otherwise.
-  canvas.fillSmoothRoundRect(left, TILE_Y + 170, w, 46, 23, c.heating ? C_WARM : (uint32_t)0x2A3642);
-  text(FONT_TEXT, c.heating ? 0x2B1A08 : C_MUTED, middle_center, c.heating ? "Heating on" : "Heating off", left + w / 2, TILE_Y + 193);
-}
-
-static String powerText(float watts) {
-  if (isnan(watts)) return "--";
-  long w = lroundf(watts);
-  return labs(w) < 1000 ? String(w) + " W" : String(w / 1000.0f, 1) + " kW";
-}
-static String energyText(float kwh) {
-  if (isnan(kwh)) return "--";
-  return String(kwh, kwh < 9.95f ? 1 : 0) + " kWh";
-}
-
-// A big number with a small unit, such as "4.5 kWh". Returns its width.
-static int valueWidth(const String &s) {
-  int sp = s.indexOf(' ');
-  canvas.loadFont(FONT_TITLE);
-  int w = canvas.textWidth(sp < 0 ? s : s.substring(0, sp));
-  if (sp < 0) return w;
-  canvas.loadFont(FONT_TEXT);
-  return w + 6 + canvas.textWidth(s.substring(sp + 1));
-}
-static void drawValue(const String &s, int x, int y) {
-  int sp = s.indexOf(' ');
-  text(FONT_TITLE, C_TEXT, middle_left, sp < 0 ? s : s.substring(0, sp), x, y);
-  if (sp >= 0) text(FONT_TEXT, C_TEXT, middle_right, s.substring(sp + 1), x + valueWidth(s), y + 5);
-}
-
-static const int SOLAR_X = 142;  // where the solar column starts, from the left text edge
-
-static void drawEnergy(const HomeState &s, time_t now, bool clockOk) {
-  const Reading r = isFresh(s.deye, now, clockOk) ? s.deye : Reading();
-  const int left = 16 + PAD, right = 464 - PAD, label = WIDE_Y + 28, value = WIDE_Y + 68;
-  canvas.fillSmoothRoundRect(16, WIDE_Y, 448, WIDE_H, 24, C_TILE);
-  text(FONT_TEXT, C_MUTED, middle_left, "Home use", left, label);
-  drawValue(powerText(r.homePower), left, value);
-  if (r.solarTotal > 0 || r.solarPower > 0) {  // false for NAN: no panels, no column
-    text(FONT_TEXT, C_MUTED, middle_left, "Solar", left + SOLAR_X, label);
-    drawValue(powerText(r.solarPower), left + SOLAR_X, value);
-  }
-  text(FONT_TEXT, C_MUTED, middle_right, "Used today", right, label);
-  String today = energyText(r.homeToday);
-  drawValue(today, right - valueWidth(today), value);
+  canvas.fillSmoothRoundRect(left, TILE_Y + 246, w, 46, 23, c.heating ? C_WARM : (uint32_t)0x2A3642);
+  text(FONT_TEXT, c.heating ? 0x2B1A08 : C_MUTED, middle_center, c.heating ? "Heating on" : "Heating off", left + w / 2, TILE_Y + 270);
 }
 
 static void renderHome() {
@@ -211,6 +164,5 @@ static void renderHome() {
   drawHeader(now, clockOk);
   drawDeye(16, s, now, clockOk);
   drawClimate(248, s);
-  drawEnergy(s, now, clockOk);
   canvas.pushSprite(0, 0);
 }

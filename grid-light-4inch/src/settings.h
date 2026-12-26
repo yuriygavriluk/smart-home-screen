@@ -272,7 +272,7 @@ static void handleTap(int x, int y) {
   uiDirty = true;
   switch (view) {
     case View::Home:
-      if (x > 360 && y < TILE_Y) openView(View::Settings);
+      if (x > 360 && y < 125) openView(View::Settings);
       break;
     case View::Settings:
       if (backTapped(x, y)) openView(View::Home);
