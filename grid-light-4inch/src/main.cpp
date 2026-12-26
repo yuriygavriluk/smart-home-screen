@@ -346,6 +346,7 @@ void loop() {
 #endif
   updateSettings();
   saveBest();
+  updatePairs();
 
   // Keep trying the saved network, for example while the router restarts.
   if (WiFi.status() == WL_CONNECTED || wifiBusy) lastJoin = millis();

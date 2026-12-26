@@ -167,6 +167,98 @@ static void gameTest() {
   uiDirty = true;
 }
 
+// Runs the Animals game for a while, as loop() does.
+static void runPairs(uint32_t ms) {
+  for (uint32_t t = millis(); millis() - t < ms; delay(5)) {
+    updatePairs();
+    if (uiDirty) renderSettings();
+  }
+}
+static void tapCard(int i) {
+  int x, y;
+  cardPlace(i, x, y);
+  touchDown(x + cardSize() / 2, y + cardSize() / 2);
+}
+static int cardWith(int animal, int skip) {
+  for (int i = 0; i < cardCount(); i++) if (i != skip && cards[i].animal == animal) return i;
+  return -1;
+}
+
+// Plays Animals by tapping, checks the rules and saves its screens.
+static void animalsTest() {
+  int bad = 0, total = 0;
+  openPairs();
+  for (int g = 0; g < 300; g++) {
+    pairsLevel = g % 3;
+    dealCards();
+    int seen[ANIMALS] = {};
+    for (int i = 0; i < cardCount(); i++) seen[cards[i].animal]++;
+    int kinds = 0;
+    for (int n : seen) { if (n == 2) kinds++; else if (n) bad++; }
+    if (kinds * 2 != cardCount()) bad++;
+    while (pairsFound * 2 < cardCount()) {
+      pickCard(random(cardCount()));
+      if (secondCard >= 0 && random(2)) settlePair();
+      int up = 0;
+      for (int i = 0; i < cardCount(); i++) up += cards[i].faceUp && !cards[i].found;
+      if (up > 2) bad++;
+      if (secondCard >= 0 && pairsFound * 2 == cardCount() - 2) settlePair();
+    }
+    total += tries;
+  }
+  Serial.printf("300 games, %d tries\n", total);
+  check("random games keep the rules", String(bad), "0");
+  check("stars", String(starsFor(0, 10)) + starsFor(0, 11) + starsFor(0, 15) + starsFor(0, 16), "3221");
+
+  pairsLevel = 0;
+  dealCards();
+  runPairs(50);
+  dumpCanvas("animals_start");
+  int a = 0, twin = cardWith(cards[0].animal, 0), other = twin == 1 ? 2 : 1;
+  tapCard(a); runPairs(300);
+  tapCard(a); runPairs(100);
+  check("same card twice does not count", String(tries), "0");
+  tapCard(other); runPairs(500);
+  check("two different stay open to look at", String(cards[a].faceUp) + cards[other].faceUp, "11");
+  dumpCanvas("animals_open");
+  runPairs(1000);
+  check("then turn back", String(cards[a].faceUp) + cards[other].faceUp + " " + tries, "00 1");
+  tapCard(a); runPairs(200);
+  tapCard(other); runPairs(200);
+  tapCard(twin); runPairs(200);
+  check("a third card turns the two back", String(cards[a].faceUp) + cards[other].faceUp + cards[twin].faceUp, "001");
+  tapCard(a); runPairs(400);
+  check("a pair stays open", String(cards[a].found) + cards[twin].found + " " + tries, "11 3");
+  dumpCanvas("animals_pair");
+  for (int i = 0; i < cardCount(); i++) {
+    if (cards[i].found) continue;
+    tapCard(i); runPairs(200);
+    tapCard(cardWith(cards[i].animal, i)); runPairs(200);
+  }
+  runPairs(1000);
+  check("won, best kept", String(pairsWon) + " " + tries + " " + bestTries[0], "1 8 8");
+  dumpCanvas("animals_won");
+  touchDown(240, 350);
+  runPairs(100);
+  check("next level", String(pairsLevel) + " " + pairsFound, "1 0");
+  dumpCanvas("animals_level2");
+  touchDown(420, 36);  // level button
+  for (int i = 0; i < cardCount(); i++) { cards[i].animal = i % 10; cards[i].faceUp = true; }
+  uint32_t t0 = millis();
+  runPairs(1);
+  Serial.printf("level 3, all open: %lu ms\n", (unsigned long)(millis() - t0));
+  dumpCanvas("animals_all");
+  dealCards();
+  runPairs(100);
+  t0 = millis();
+  tapCard(7);
+  int steps = 0;
+  while (uiDirty) { renderSettings(); steps++; }
+  Serial.printf("turning a card: %d steps in %lu ms\n", steps, (unsigned long)(millis() - t0));
+  pairsLevel = 0;
+  dealCards();
+}
+
 static bool ignoreFinger = true;
 
 static void testCommands() {
@@ -186,6 +278,7 @@ static void testCommands() {
     Serial.printf("board %sscore %lu best %lu\nOK\n", s.c_str(), (unsigned long)score, (unsigned long)best);
   }
   else if (cmd == "games") gameTest();
+  else if (cmd == "animals") { animalsTest(); Serial.println("DONE"); }
   else if (cmd.startsWith("dump ")) dumpCanvas(cmd.substring(5).c_str());
   else if (cmd == "samples") sampleScreens();
   else if (cmd == "finger") ignoreFinger = !ignoreFinger;  // real touches are ignored at first
