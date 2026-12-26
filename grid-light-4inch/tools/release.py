@@ -41,7 +41,7 @@ def main():
         sys.exit(__doc__ + "\n\nThe screen's font has no other letters than English ones.")
     version, notes = args
     number = lambda v: [int(n) for n in v.split(".")]
-    text = open(VERSION_H, encoding="utf-8").read()
+    text = open(VERSION_H, encoding="utf-8", newline="").read()
     old = re.search(r'APP_VERSION "([\d.]+)"', text)[1]
     published = git("tag", "--list", "v*").decode().split()
     if "v" + version in published or number(version) < number(old) or (published and version == old):
@@ -51,7 +51,7 @@ def main():
     if not dry and not shutil.which("gh"):
         sys.exit("The GitHub tool gh is not installed")
 
-    open(VERSION_H, "w", encoding="utf-8", newline="\n").write(text.replace(f'"{old}"', f'"{version}"'))
+    open(VERSION_H, "w", encoding="utf-8", newline="").write(text.replace(f'"{old}"', f'"{version}"'))
     try:
         env = dict(os.environ, PLATFORMIO_BUILD_CACHE_DIR=r"C:\pio\buildcache", PYTHONIOENCODING="utf-8")
         run(r"C:\pio\penv\Scripts\pio.exe", "run", "-s", "-d", PROJECT, "-e", "panel4", env=env)
@@ -62,7 +62,7 @@ def main():
         if bad:
             sys.exit("PRIVATE VALUES FOUND, nothing published: " + ", ".join(bad))
     except BaseException:
-        open(VERSION_H, "w", encoding="utf-8", newline="\n").write(text)
+        open(VERSION_H, "w", encoding="utf-8", newline="").write(text)
         raise
     out = os.path.join(PROJECT, ".pio", "release")
     os.makedirs(out, exist_ok=True)
@@ -70,7 +70,7 @@ def main():
     open(os.path.join(out, "update.json"), "w", newline="\n").write(make_manifest(firmware, version, notes))
     print(f"Version {version}: {len(firmware)} bytes, signed, no private values")
     if dry:
-        open(VERSION_H, "w", encoding="utf-8", newline="\n").write(text)
+        open(VERSION_H, "w", encoding="utf-8", newline="").write(text)
         return
     if version != old:
         run("git", "commit", "-q", "-m", f"Version {version}", "--", VERSION_H)
