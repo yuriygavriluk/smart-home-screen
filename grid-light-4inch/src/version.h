@@ -1,3 +1,3 @@
 #pragma once
 // Raised by tools/release.py.
-#define APP_VERSION "1.1.0"
+#define APP_VERSION "1.2.0"
