@@ -36,7 +36,7 @@ Firmware paths are relative to `grid-light-4inch/`.
 - Install over USB, keeping the saved Wi-Fi and logins: `C:\pio\penv\Scripts\esptool.exe --chip esp32s3 --port COM11 --baud 460800 write-flash 0xe000 C:\pio\packages\framework-arduinoespressif32\tools\partitions\boot_app0.bin 0x10000 grid-light-4inch\.pio\build\panel4\firmware.bin`. Without the `0xe000` part the board may keep starting the version it got over Wi-Fi. Writing `firmware.factory.bin` at `0x0` erases the saved Wi-Fi and logins.
 - Publish a new version: `C:\pio\penv\Scripts\python.exe grid-light-4inch\tools\release.py 1.1.0 "What is new"`, on a clean `main`. Use `--dry-run` first.
 - Check screen changes on the board: install the `screentest` build, run `tools/ui_test.py` (usage is at the top of the file), look at the captured images, then install `panel4` again.
-- `screentest` talks at 460800 baud, `panel4` at 115200.
+- `screentest` talks at 230400 baud, `panel4` at 115200.
 - Plain `python` is the Microsoft Store stub here. Use `%LOCALAPPDATA%\Programs\Python\Python312\python.exe`.
 - After changing `salus_config.json` or `device_logins.json`, or erasing the flash, run `tools/device_logins.py` with the board on USB. No build is needed.
 - After cloning, turn on the check before each push: `git config core.hooksPath .githooks`.
@@ -46,7 +46,7 @@ Firmware paths are relative to `grid-light-4inch/`.
 - Cloud requests run only in `networkTask`; drawing and touch run only in `loop()`. They share data through `home`, guarded by `homeLock`.
 - Set `wifiBusy` while changing Wi-Fi, so the network task pauses.
 - Draw on `canvas` and push it once; drawing straight to `tft` flickers.
-- Save a new Wi-Fi network only after it has connected; otherwise go back to the old one.
+- Save a new Wi-Fi network only after it has connected; otherwise go back to the old one. `rememberWifi` in `src/settings.h` keeps the last six; do not rely on the framework saving them.
 - Show old or missing data as grey "No data", never as the last known state.
 
 ## Known pitfalls

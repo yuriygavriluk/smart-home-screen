@@ -14,7 +14,7 @@ Example: reset log:12 dump:home tap:442,36 dump:settings
 """
 import serial,time,zlib,struct,sys,os
 if len(sys.argv)<3: sys.exit(__doc__)
-out=sys.argv[1]; os.makedirs(out,exist_ok=True); s=serial.Serial(); s.port='COM11'; s.baudrate=460800; s.timeout=.3; s.dtr=False; s.rts=False; s.open()
+out=sys.argv[1]; os.makedirs(out,exist_ok=True); s=serial.Serial(); s.port='COM11'; s.baudrate=230400; s.timeout=.3; s.dtr=False; s.rts=False; s.open()
 L=["1234567890","qwertyuiop","asdfghjkl","zxcvbnm"]
 def png(fn,rows):
     raw=b''.join(b'\0'+r for r in rows); c=lambda k,d: struct.pack('>I',len(d))+k+d+struct.pack('>I',zlib.crc32(k+d))

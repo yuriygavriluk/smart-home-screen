@@ -28,7 +28,8 @@ static void tapSoftware(int x, int y);
 // ---------- Joining a network ----------
 struct WifiLogin { String ssid, password; };
 
-static WifiLogin savedWifi() {
+// The network the board is on, or is trying to join.
+static WifiLogin currentWifi() {
   wifi_config_t c = {};
   WifiLogin l;
   if (esp_wifi_get_config(WIFI_IF_STA, &c) != ESP_OK) return l;
@@ -41,6 +42,45 @@ static WifiLogin savedWifi() {
   return l;
 }
 
+// The networks that worked, last used first. The board keeps them itself, in its
+// own memory: the framework holds only one, and did not always save a new one.
+static const int MAX_SAVED_WIFI = 6;
+static WifiLogin savedWifi[MAX_SAVED_WIFI];
+static int savedWifiNext = 1;      // which one to try next
+static bool savedWifiTrying = false;
+
+// Puts a network first in the list; the oldest drops out when it is full.
+static void putFirst(WifiLogin *list, int size, WifiLogin l) {
+  int at = 0;
+  while (at < size - 1 && list[at].ssid != l.ssid) at++;
+  for (; at > 0; at--) list[at] = list[at - 1];
+  list[0] = l;
+}
+
+static void rememberWifi(const WifiLogin &l) {
+  savedWifiNext = 1;
+  savedWifiTrying = false;
+  if (l.ssid.isEmpty() || (l.ssid == savedWifi[0].ssid && l.password == savedWifi[0].password)) return;
+  putFirst(savedWifi, MAX_SAVED_WIFI, l);
+  Preferences p;
+  if (!p.begin("wifi", false)) { Serial.println("Wi-Fi list not saved"); return; }
+  for (int i = 0; i < MAX_SAVED_WIFI; i++) {
+    p.putString(("s" + String(i)).c_str(), savedWifi[i].ssid);
+    p.putString(("p" + String(i)).c_str(), savedWifi[i].password);
+  }
+  p.end();
+}
+
+static void loadWifi() {
+  Preferences p;
+  if (p.begin("wifi", true)) {
+    for (int i = 0; i < MAX_SAVED_WIFI; i++)
+      savedWifi[i] = {p.getString(("s" + String(i)).c_str(), ""), p.getString(("p" + String(i)).c_str(), "")};
+    p.end();
+  }
+  if (savedWifi[0].ssid.isEmpty()) rememberWifi(currentWifi());  // saved by an older version
+}
+
 static bool waitForWifi(uint32_t ms) {
   for (uint32_t t = millis(); millis() - t < ms; delay(100))
     if (WiFi.status() == WL_CONNECTED) return true;
@@ -48,10 +88,17 @@ static bool waitForWifi(uint32_t ms) {
 }
 
 static void rejoin(const WifiLogin &l) {
-  esp_wifi_set_storage(WIFI_STORAGE_FLASH);
+  esp_wifi_set_storage(WIFI_STORAGE_RAM);
   WiFi.disconnect();
   delay(200);
   if (l.ssid.length()) WiFi.begin(l.ssid.c_str(), l.password.c_str());
+}
+
+// Tries the next saved network: the board may have moved to another place.
+static void joinNextSaved() {
+  if (savedWifiNext >= MAX_SAVED_WIFI || savedWifi[savedWifiNext].ssid.isEmpty()) savedWifiNext = 0;
+  rejoin(savedWifi[savedWifiNext++]);
+  savedWifiTrying = true;
 }
 
 // Tries a network. It is saved only once it works; otherwise the old one stays.
@@ -65,10 +112,7 @@ static bool joinWifi(const WifiLogin &wanted, const WifiLogin &old) {
   bool ok = waitForWifi(15000);
   Serial.printf("Wi-Fi \"%s\": %s\n", wanted.ssid.c_str(), ok ? "connected" : "FAILED");
   if (ok) {
-    wifi_config_t c;
-    esp_wifi_get_config(WIFI_IF_STA, &c);
-    esp_wifi_set_storage(WIFI_STORAGE_FLASH);
-    esp_wifi_set_config(WIFI_IF_STA, &c);
+    rememberWifi(wanted);
     showMessage("Connected", "to " + wanted.ssid);
   } else {
     rejoin(old);
@@ -133,7 +177,7 @@ static void drawSettings() {
          (s > -60 ? "good" : s > -72 ? "fair" : "weak") + " (" + s + " dBm)", 36, 402);
     text(FONT_TEXT, C_MUTED, middle_left, "Address: " + WiFi.localIP().toString(), 36, 432);
   } else {
-    text(FONT_TEXT, C_MUTED, middle_left, "Saved: " + fitText(savedWifi().ssid, 300), 36, 402);
+    text(FONT_TEXT, C_MUTED, middle_left, "Saved: " + fitText(currentWifi().ssid, 300), 36, 402);
   }
 }
 
@@ -224,7 +268,7 @@ static void tapKeyboard(int x, int y) {
     if (x < 96) { symbols = !symbols; shifted = false; }
     else if (x < 320) add = ' ';
     else if (typed.length() >= 8) {
-      if (joinWifi({typedFor, typed}, savedWifi())) { typed = ""; openView(View::Home); }
+      if (joinWifi({typedFor, typed}, currentWifi())) { typed = ""; openView(View::Home); }
       lastTouchAt = millis();
     }
   } else if (row == 3 && x >= 410) {
@@ -246,7 +290,7 @@ static void tapKeyboard(int x, int y) {
 static WifiLogin beforePhone;
 
 static void startPhoneSetup() {
-  beforePhone = savedWifi();
+  beforePhone = currentWifi();
   wifiBusy = true;
   showMessage("One moment", "Opening the setup network");
   wm.setConfigPortalBlocking(false);
@@ -258,7 +302,8 @@ static void startPhoneSetup() {
 static void endPhoneSetup(bool connected) {
   if (!connected) wm.stopConfigPortal();
   WiFi.mode(WIFI_STA);
-  if (!connected) rejoin(beforePhone);
+  if (connected) rememberWifi(currentWifi());
+  else rejoin(beforePhone);
   wifiBusy = false;
   refreshNow = true;
   openView(View::Home);
@@ -280,7 +325,7 @@ static void leaveNetworks() {
   bool wasOffline = WiFi.status() != WL_CONNECTED;
   scanning = false;
   wifiBusy = false;
-  if (wasOffline) rejoin(savedWifi());
+  if (wasOffline) rejoin(savedWifi[0]);
 }
 
 static void handleTap(int x, int y) {
@@ -313,7 +358,7 @@ static void handleTap(int x, int y) {
       typedFor = networks[i].ssid;
       shifted = symbols = false;
       if (!networks[i].open) openView(View::Keyboard);
-      else if (joinWifi({typedFor, ""}, savedWifi())) openView(View::Home);
+      else if (joinWifi({typedFor, ""}, currentWifi())) openView(View::Home);
       break;
     }
     case View::Keyboard:

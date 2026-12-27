@@ -40,6 +40,7 @@ static const float GRID_MIN_FREQUENCY = 45.0f;   // Hz
 // because the inverter itself draws power too.
 static const float BATTERY_WH_PER_PERCENT = 50.0f;
 static const float INVERTER_OWN_USE_W     = 70.0f;
+static const float CHARGING_WH_PER_PERCENT = 57.0f;  // from 25 charges, 13-27 Dec 2026
 static const int   BATTERY_RESERVE        = 20;     // %, assumed shut-off; Deye Cloud does not report it
 static const float HOME_AVERAGE_S         = 3600;   // smooths out kettles and pumps
 
@@ -61,6 +62,9 @@ struct Reading {
   int    soc = -1;
   float  homePower = NAN;     // W, what the home uses now
   float  homeAverage = NAN;   // W, over about the last hour
+  float  batteryPower = NAN;  // W, below zero while charging
+  time_t gridSince = 0;       // when the grid came or went; 0 = not known
+  bool   gridSinceLong = false;  // no change found in the last week
   time_t collected = 0;   // when the inverter took the reading (Unix time)
 };
 static Reading last;
@@ -186,6 +190,7 @@ static bool parseReading(JsonObject dev, Reading &r) {
     else if (key == "gridFrequency") { r.gridFrequency = value.toFloat(); haveF = true; }
     else if (key == "soc") r.soc = value.toInt();
     else if (key == "totalConsumptionPower") r.homePower = deyeNumber(value);
+    else if (key == "batteryPower") r.batteryPower = deyeNumber(value);
   }
   if (!haveV || !haveF) {
     lastError = "Grid values missing";
@@ -215,6 +220,65 @@ static float homeAverage(const Reading &before, const Reading &r) {
   return before.homeAverage + (1 - expf(-seconds / HOME_AVERAGE_S)) * (r.homePower - before.homeAverage);
 }
 
+static bool gridPresent(const Reading &r) {
+  return r.gridVoltage >= GRID_MIN_VOLTAGE && r.gridFrequency >= GRID_MIN_FREQUENCY;
+}
+
+// Goes through one day of history, oldest first. True once the last change of the
+// grid is in it; `since` then is the first reading after that change.
+static bool scanHistory(JsonArrayConst rows, bool gridOn, time_t until, time_t &since, Reading &average) {
+  bool changed = false;
+  time_t first = 0;  // of the current stretch
+  Reading before;
+  for (JsonObjectConst row : rows) {
+    Reading r;
+    r.collected = atol(row["time"] | "0");
+    float volts = NAN;
+    for (JsonObjectConst item : row["itemList"].as<JsonArrayConst>()) {
+      String key = item["key"] | "", value = item["value"] | "";
+      if (key == "gridVoltageL1l2") volts = deyeNumber(value);
+      else if (key == "totalConsumptionPower") r.homePower = deyeNumber(value);
+    }
+    if (!r.collected || r.collected > until) continue;
+    r.homeAverage = homeAverage(before, r);
+    before = r;
+    if (isnan(volts)) continue;
+    if ((volts >= GRID_MIN_VOLTAGE) != gridOn) { changed = true; first = 0; }
+    else if (!first) first = r.collected;
+  }
+  if (first) since = first;
+  average = before;
+  return changed;
+}
+
+// Finds out from the inverter's history since when the grid is on or off, and
+// the home's average use, which the board does not know after a start.
+static bool readHistory(Reading &r) {
+  time_t since = r.collected;
+  for (int back = 0; back <= 7; back++) {
+    char from[11], to[11];
+    struct tm d;
+    for (int end = 0; end < 2; end++) {
+      localtime_r(&r.collected, &d);
+      d.tm_mday += end - back;
+      d.tm_hour = 12;
+      mktime(&d);
+      strftime(end ? to : from, sizeof from, "%Y-%m-%d", &d);
+    }
+    JsonDocument doc;
+    String body = "{\"deviceSn\":\"" + inverterSn + "\",\"granularity\":1,\"startAt\":\"" + from + "\",\"endAt\":\"" + to +
+                  "\",\"measurePoints\":[\"gridVoltageL1l2\",\"totalConsumptionPower\"]}";
+    if (!deyePost("/device/history", body, doc)) return false;
+    Reading average;
+    bool changed = scanHistory(doc["dataList"], gridPresent(r), r.collected, since, average);
+    if (!back && !isnan(average.homeAverage)) r.homeAverage = homeAverage(average, r);
+    if (changed) { r.gridSince = since; return true; }
+    if (back && !average.collected) return true;  // nothing recorded that day: not known
+  }
+  r.gridSinceLong = true;
+  return true;
+}
+
 // One full update: log in and find the inverter if needed, then read it.
 static bool updateFromCloud() {
   if (WiFi.status() != WL_CONNECTED) {
@@ -229,11 +293,23 @@ static bool updateFromCloud() {
   if (inverterSn.isEmpty() && !deyeFindInverter()) return false;
   Reading r;
   if (!deyeRead(r)) return false;
+  static bool historyRead = false;
+  if (!last.valid || r.collected - last.collected > 900) historyRead = false;  // missed something
   r.homeAverage = homeAverage(last, r);
+  if (!historyRead) {
+    historyRead = readHistory(r);
+    if (!historyRead) Serial.printf("Deye history failed: %s\n", lastError.c_str());  // again next time
+  } else if (gridPresent(r) == gridPresent(last)) {
+    r.gridSince = last.gridSince;
+    r.gridSinceLong = last.gridSinceLong;
+  } else {
+    r.gridSince = r.collected;
+  }
   last = r;
   lastError = "";
-  Serial.printf("Grid %.1f V %.2f Hz, battery %d%%, home %.0f W (average %.0f), collected %ld\n",
-                r.gridVoltage, r.gridFrequency, r.soc, r.homePower, r.homeAverage, (long)r.collected);
+  Serial.printf("Grid %.1f V %.2f Hz since %ld%s, battery %d%% %.0f W, home %.0f W (average %.0f), collected %ld\n",
+                r.gridVoltage, r.gridFrequency, (long)r.gridSince, r.gridSinceLong ? " (over a week)" : "",
+                r.soc, r.batteryPower, r.homePower, r.homeAverage, (long)r.collected);
   return true;
 }
 
@@ -312,12 +388,12 @@ static void checkSerialWifi() {
   if (command != "wifi") return;
   String ssid = readLine(), password = readLine();
   if (ssid.isEmpty()) return;
-  joinWifi({ssid, password}, savedWifi());
+  joinWifi({ssid, password}, currentWifi());
 }
 
 void setup() {
 #ifdef SCREEN_TEST
-  Serial.begin(460800);  // screens are sent to the PC
+  Serial.begin(230400);  // screens are sent to the PC
 #else
   Serial.begin(115200);
 #endif
@@ -334,7 +410,9 @@ void setup() {
   WiFi.mode(WIFI_STA);
   wm.setTitle("Grid Light Wi-Fi");
   wm.setShowInfoUpdate(false);
-  WifiLogin wifi = savedWifi();
+  loadWifi();
+  esp_wifi_set_storage(WIFI_STORAGE_RAM);
+  WifiLogin wifi = savedWifi[0];
   if (wifi.ssid.length()) {
     showMessage("Connecting", "to " + wifi.ssid);
     WiFi.begin(wifi.ssid.c_str(), wifi.password.c_str());
@@ -380,11 +458,13 @@ void loop() {
   updatePairs();
   watchTrial();
 
-  // Keep trying the saved network, for example while the router restarts.
-  if (WiFi.status() == WL_CONNECTED || wifiBusy) lastJoin = millis();
-  else if (millis() - lastJoin > 30000) {
+  // Keep trying the saved networks in turn, for example while the router restarts.
+  if (WiFi.status() == WL_CONNECTED || wifiBusy) {
     lastJoin = millis();
-    rejoin(savedWifi());
+    if (savedWifiTrying && !wifiBusy) { rememberWifi(currentWifi()); refreshNow = true; }
+  } else if (millis() - lastJoin > 20000) {
+    lastJoin = millis();
+    joinNextSaved();
   }
 
   if (view != View::Home) {
