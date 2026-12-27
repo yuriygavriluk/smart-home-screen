@@ -1,4 +1,4 @@
-// Only in the "screentest" build, for checking the app from a PC (460800 baud):
+// Only in the "screentest" build, for checking the app from a PC (230400 baud):
 //   tap X Y     same as touching the screen there
 //   dump NAME   send the current screen
 //   samples     draw and send the main screen with made-up values
@@ -22,11 +22,11 @@ static void dumpCanvas(const char *name) {
 
 // Deye reply in the shape Deye Cloud uses; a null value is left out.
 static Reading fakeDeye(const char *volts, const char *hz, const char *soc, long ageSeconds,
-                        const char *homeWatts) {
+                        const char *homeWatts, const char *batteryWatts = nullptr, long sinceSeconds = 0) {
   JsonDocument doc;
   doc["collectionTime"] = (long)time(nullptr) - ageSeconds;
   const char *a[][2] = {{"gridVoltageL1l2", volts}, {"gridFrequency", hz}, {"soc", soc},
-                        {"totalConsumptionPower", homeWatts}};
+                        {"totalConsumptionPower", homeWatts}, {"batteryPower", batteryWatts}};
   for (auto &kv : a) {
     if (!kv[1]) continue;
     JsonObject o = doc["dataList"].add<JsonObject>();
@@ -36,6 +36,7 @@ static Reading fakeDeye(const char *volts, const char *hz, const char *soc, long
   Reading r;
   parseReading(doc.as<JsonObject>(), r);
   r.homeAverage = homeAverage(Reading(), r);
+  if (sinceSeconds) r.gridSince = time(nullptr) - sinceSeconds;
   return r;
 }
 
@@ -155,18 +156,69 @@ static void checkSchedule() {
   check("texts fit the wide tile", widest <= 448 - 2 * PAD ? "yes" : "no", "yes");
 }
 
+// One day of Deye's history: a letter per 5 minutes, "o" on, "-" off, "?" no voltage.
+static String historyCheck(const char *day, bool gridOn, int until = 1000) {
+  JsonDocument doc;
+  for (int i = 0; day[i]; i++) {
+    JsonObject row = doc["dataList"].add<JsonObject>();
+    row["time"] = String(1000000 + i * 300);
+    JsonObject v = row["itemList"].add<JsonObject>(), w = row["itemList"].add<JsonObject>();
+    v["key"] = "gridVoltageL1l2";
+    v["value"] = day[i] == 'o' ? "241.10" : day[i] == '-' ? "19.10" : "";
+    w["key"] = "totalConsumptionPower";
+    w["value"] = "100";
+  }
+  time_t since = 1;
+  Reading average;
+  bool changed = scanHistory(doc["dataList"], gridOn, 1000000 + until * 300, since, average);
+  return String(changed ? "changed" : "same") + " " + (since == 1 ? -1 : (int)(since - 1000000) / 300) + " " + String(average.homeAverage, 0);
+}
+
+static void checkSinceAndSpeed() {
+  time_t now = time(nullptr);  // Saturday, 26 December, 22:09
+  Reading r;
+  auto since = [&](time_t t) { r.gridSince = t; return sinceText(r, now); };
+  check("since, unknown", since(0), "");
+  check("since, today", since(now - 3600), "since 21:09");
+  check("since, midnight", since(clockTime(26, 0, 0)), "since 00:00");
+  check("since, yesterday", since(clockTime(25, 23, 59)), "since Fri 23:59");
+  check("since, 6 days", since(clockTime(20, 9)), "since Sun 09:00");
+  check("since, a week", since(clockTime(19, 9)), "since 19 Dec");
+  r.gridSinceLong = true;
+  check("since, longer", since(0), "for over a week");
+  check("speed on battery", speedText(fakeDeye("0", "0", "80", 60, "130", "125"), false), "-4% per hour");
+  check("speed, high use", speedText(fakeDeye("0", "0", "80", 60, "3000", "3100"), false), "-61% per hour");
+  check("speed, use unknown", speedText(fakeDeye("0", "0", "80", 60, "", "125"), false), "");
+  check("charging", speedText(fakeDeye("240", "50", "80", 60, "130", "-2130"), true), "+37% per hour");
+  check("full", speedText(fakeDeye("240", "50", "100", 60, "130", "-113"), true), "");
+  check("battery rests", speedText(fakeDeye("240", "50", "98", 60, "130", "-9"), true), "");
+  check("battery value missing", speedText(fakeDeye("240", "50", "80", 60, "130"), true), "");
+  check("history, went off", historyCheck("oooo---", false), "changed 4 100");
+  check("history, short return", historyCheck("--o---", false), "changed 3 100");
+  check("history, all day off", historyCheck("-----", false), "same 0 100");
+  check("history, newest reading is the change", historyCheck("ooooo", false), "changed -1 100");
+  check("history, value missing", historyCheck("oo-?--", false), "changed 2 100");
+  check("history, later rows ignored", historyCheck("oo--oo", false, 3), "changed 2 100");
+  check("history, empty", historyCheck("", true), "same -1 nan");
+  canvas.loadFont(FONT_TEXT);
+  int widest = max(canvas.textWidth("since Wed 20:00"), canvas.textWidth("+88% per hour"));
+  widest = max<int>(widest, canvas.textWidth("Deye 19 min ago"));
+  check("new texts fit the tile", widest <= TILE_W - 2 * PAD ? "yes" : "no", "yes");
+}
+
 static void sampleScreens() {
   wifiBusy = true;  // keep live data out
   timeval tv = {1798315758, 0};
   settimeofday(&tv, nullptr);
   checkTimeLeft();
   checkSchedule();
+  checkSinceAndSpeed();
   const char *names[] = {"on_heating", "off_idle", "battery_low", "stale", "errors"};
   for (int i = 0; i < 5; i++) {
     home = HomeState();
-    if (i == 0) { home.deye = fakeDeye("232.80", "50.00", "84", 60, "106"); home.climate = fakeClimate("", "2150", "2200", "1", "0", "1"); }
-    if (i == 1) { home.deye = fakeDeye("0.00", "0.00", "26", 200, "140"); home.climate = fakeClimate("ns1:", "2230", "2100", "0", "0", "1"); }
-    if (i == 2) { home.deye = fakeDeye("0.00", "0.00", "20", 60, "180"); home.climate = fakeClimate("", "-1050", "500", "0", "1", "1"); }
+    if (i == 0) { home.deye = fakeDeye("232.80", "50.00", "84", 60, "106", "-2130", 4000); home.climate = fakeClimate("", "2150", "2200", "1", "0", "1"); }
+    if (i == 1) { home.deye = fakeDeye("0.00", "0.00", "26", 1100, "140", "150", 90000); home.climate = fakeClimate("ns1:", "2230", "2100", "0", "0", "1"); }
+    if (i == 2) { home.deye = fakeDeye("0.00", "0.00", "20", 60, "180", "200", 30000); home.climate = fakeClimate("", "-1050", "500", "0", "1", "1"); }
     if (i == 3) { home.deye = fakeDeye("0.00", "0.00", "50", 7200, "150"); home.climate = fakeClimate("", "5000", "2100", "0", "0", "0"); }
     if (i == 4) { home.deyeError = "No internet on home-network_plus"; home.climateError = "Salus login failed"; }
     // The made-up date is a Saturday, 26 December, 22:09.

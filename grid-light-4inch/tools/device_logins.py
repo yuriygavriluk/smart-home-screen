@@ -10,7 +10,7 @@ import serial
 from private_values import device_logins
 
 s = serial.Serial()
-s.port, s.baudrate, s.timeout = "COM11", 460800 if "--test" in sys.argv else 115200, 0.3
+s.port, s.baudrate, s.timeout = "COM11", 230400 if "--test" in sys.argv else 115200, 0.3
 s.dtr = s.rts = False
 s.open()
 

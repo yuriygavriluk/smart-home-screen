@@ -108,7 +108,7 @@ static void drawHeader(time_t now, bool clockOk) {
 
 // Battery charge left, as a bar.
 static void drawBattery(int x, int soc) {
-  const int left = x + PAD, w = TILE_W - 2 * PAD, y = TILE_Y + 200, h = 18;
+  const int left = x + PAD, w = TILE_W - 2 * PAD, y = TILE_Y + 204, h = 16;
   text(FONT_TEXT, C_WHITE, middle_left, "Battery", left, y - 22);
   text(FONT_TEXT, C_WHITE, middle_right, String(soc) + "%", left + w, y - 22);
   canvas.fillSmoothRoundRect(left, y, w, h, h / 2, (uint32_t)0x18222B);
@@ -126,12 +126,33 @@ static String timeLeftText(int soc, float homeAverage) {
   return "~" + String(lroundf(hours)) + " h left";
 }
 
+// Since when the grid is on or off. Empty when unknown.
+static String sinceText(const Reading &r, time_t now) {
+  if (r.gridSinceLong) return "for over a week";
+  if (!r.gridSince) return "";
+  struct tm t;
+  localtime_r(&r.gridSince, &t);
+  char s[20];
+  strftime(s, sizeof s, r.gridSince >= localTime(now, 0) ? "since %H:%M" : r.gridSince >= localTime(now, -6) ? "since %a %H:%M" : "since %d %b", &t);
+  return s;
+}
+
+// How fast the battery changes, in whole percent: real cuts differ from this by
+// about 1% per hour. On battery it goes with timeLeftText(). Empty when it rests.
+static String speedText(const Reading &r, bool gridOn) {
+  float speed = gridOn ? -r.batteryPower / CHARGING_WH_PER_PERCENT
+                       : -(max(r.homeAverage, 0.0f) + INVERTER_OWN_USE_W) / BATTERY_WH_PER_PERCENT;
+  long n = isnan(speed) ? 0 : lroundf(speed);
+  if (r.soc < 0 || !n || (gridOn && (n < 0 || r.soc >= 100))) return "";
+  return (n > 0 ? "+" : "") + String(n) + "% per hour";
+}
+
 static long ageOf(const Reading &r, time_t now, bool clockOk) {
   return clockOk && r.collected ? (long)(now - r.collected) : 0;
 }
 static Grid gridState(const Reading &r, time_t now, bool clockOk) {
   if (!r.valid || ageOf(r, now, clockOk) > STALE_AFTER_S) return Grid::Unknown;
-  return r.gridVoltage >= GRID_MIN_VOLTAGE && r.gridFrequency >= GRID_MIN_FREQUENCY ? Grid::On : Grid::Off;
+  return gridPresent(r) ? Grid::On : Grid::Off;
 }
 
 static void drawDeye(int x, const HomeState &s, time_t now, bool clockOk) {
@@ -143,25 +164,23 @@ static void drawDeye(int x, const HomeState &s, time_t now, bool clockOk) {
   int left = x + PAD;
   canvas.fillSmoothRoundRect(x, TILE_Y, TILE_W, TILE_H, 24, color);
   text(FONT_TEXT, C_WHITE, middle_left, "Deye", left, TILE_Y + 28);
-  text(FONT_TITLE, C_WHITE, middle_left, !fresh ? "No data" : gridOn ? "Grid on" : "No grid", left, TILE_Y + 70);
+  text(FONT_TITLE, C_WHITE, middle_left, !fresh ? "No data" : gridOn ? "Grid on" : "No grid", left, TILE_Y + 65);
   if (!fresh) {
     String why = s.deyeError.length() ? s.deyeError
                : r.valid ? "Inverter silent, last seen " + ageText(age) : "Asking Deye...";
     wrappedText(C_WHITE, why, left, TILE_Y + 108);
     return;  // an old battery level would only mislead
   }
-  int y = TILE_Y + 108;
-  if (gridOn) {
-    text(FONT_TEXT, C_WHITE, middle_left, String(r.gridVoltage, 0) + " V", left, y);
-    y += 28;
-  } else {
-    String timeLeft = timeLeftText(r.soc, r.homeAverage);
-    if (timeLeft.length()) {
-      text(FONT_TEXT, C_WHITE, middle_left, timeLeft, left, y);
-      y += 28;
-    }
+  if (clockOk) text(FONT_TEXT, 0xDDE5EA, middle_right, ageText(age), x + TILE_W - PAD, TILE_Y + 28);
+  const String lines[] = {clockOk ? sinceText(r, now) : String(),
+                          gridOn ? String(r.gridVoltage, 0) + " V" : timeLeftText(r.soc, r.homeAverage),
+                          speedText(r, gridOn)};
+  int y = TILE_Y + 100;
+  for (const String &line : lines) {
+    if (line.isEmpty()) continue;
+    text(FONT_TEXT, C_WHITE, middle_left, line, left, y);
+    y += 26;
   }
-  if (clockOk) text(FONT_TEXT, 0xDDE5EA, middle_left, ageText(age), left, y);
   if (r.soc >= 0) drawBattery(x, r.soc);
 }
 
