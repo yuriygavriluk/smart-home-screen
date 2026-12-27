@@ -4,7 +4,7 @@ Software for a 4" touch panel (Guition ESP32-4848S040C_I, ESP32-S3) that shows:
 
 - whether there is grid power, and how long the battery will last (Deye inverter)
 - the room temperature and heating (Salus RT310i thermostat)
-- when the light is expected back (Yasno outage schedule, Ukraine)
+- when the light is expected back (Yasno outage schedule, Ukraine); a tap shows all known power cuts for 7 days
 - two small games, 2048 and Animals
 
 It installs new versions over Wi-Fi from the releases of this repository. The board accepts

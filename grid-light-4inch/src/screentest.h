@@ -116,7 +116,7 @@ static void checkSchedule() {
     Outlook o = outlook(s, now, g);
     check(what, o.label + " | " + o.value + " | " + o.source, want);
     canvas.loadFont(FONT_TITLE);
-    widest = max(widest, (int)canvas.textWidth(o.value));
+    widest = max(widest, (int)canvas.textWidth(o.value) + 30);  // room for the arrow
     canvas.loadFont(FONT_TEXT);
     widest = max(widest, (int)canvas.textWidth(o.label) + 20 + (int)canvas.textWidth(o.source));
   };
@@ -206,6 +206,39 @@ static void checkSinceAndSpeed() {
   check("new texts fit the tile", widest <= TILE_W - 2 * PAD ? "yes" : "no", "yes");
 }
 
+static void checkCutsPage() {
+  Schedule s = usualWeek();
+  s.planned[0] = fakeDay("2026-12-22", "ScheduleApplies", CUT_13_20);
+  s.planned[1] = fakeDay("2026-12-23", "ScheduleApplies", CLEAR);
+  const char *want[] = {"Today | Yasno plan | 13:00 - 20:00", "Tomorrow | Yasno plan | No cuts",
+                        "Thursday | usual | 00-02, 04-11, 13-20, 22-24", "Friday | usual | 00-05, 07-14, 16-23",
+                        "Saturday |  | Not known yet", "Sunday |  | Not known yet", "Monday |  | Not known yet"};
+  bool fits = true;
+  for (int i = 0; i < 7; i++) {
+    DayLine l = dayLine(s, clockTime(22, 15), i);
+    check("day of the page", l.name + " | " + l.source + " | " + l.times, want[i]);
+    canvas.loadFont(FONT_TEXT);
+    fits = fits && canvas.textWidth(l.times) <= CUTS_W && 24 + canvas.textWidth(l.name) < CUTS_X;
+  }
+  canvas.loadFont(FONT_TEXT);
+  check("page texts fit", fits && 24 + canvas.textWidth("Wednesday") < CUTS_X && canvas.textWidth("Emergency cuts, no times") <= CUTS_W ? "yes" : "no", "yes");
+  check("after midnight, old reply", dayLine(s, clockTime(23, 0, 5), 0).times, "No cuts");
+  s.planned[0] = fakeDay("2026-12-22", "EmergencyShutdowns", CUT_13_20);
+  check("emergency", dayLine(s, clockTime(22, 15), 0).times, "Emergency cuts, no times");
+  DayCuts c;
+  c.add(0, 90); c.add(210, 420);
+  check("two cuts", cutsText(c), "00:00 - 01:30, 03:30 - 07:00");
+  c.add(570, 690); c.add(810, 930);
+  check("half hours", cutsText(c).substring(0, 15), "00-01:30, 03:30");
+  // Taps: the tile opens the page, the arrow leads back; elsewhere nothing happens.
+  openView(View::Home);
+  handleTap(240, 410); bool opened = view == View::Cuts;
+  handleTap(240, 300); bool stayed = view == View::Cuts;
+  handleTap(34, 36);   bool closed = view == View::Home;
+  handleTap(120, 230);
+  check("page opens and closes", String(opened) + stayed + closed + (view == View::Home), "1111");
+}
+
 static void checkSavedWifi() {
   WifiLogin list[3];
   auto put = [&](const char *ssid, const char *password) {
@@ -230,6 +263,7 @@ static void sampleScreens() {
   checkSchedule();
   checkSinceAndSpeed();
   checkSavedWifi();
+  checkCutsPage();
   const char *names[] = {"on_heating", "off_idle", "battery_low", "stale", "errors"};
   for (int i = 0; i < 5; i++) {
     home = HomeState();
@@ -247,6 +281,11 @@ static void sampleScreens() {
     if (i == 4) { home.schedule = Schedule(); home.scheduleError = "Yasno unreachable"; }
     renderHome();
     dumpCanvas(names[i]);
+    if (i == 1 || i == 4) {  // the page behind the bottom tile
+      drawCuts();
+      canvas.pushSprite(0, 0);
+      dumpCanvas(i == 1 ? "cuts" : "cuts_no_data");
+    }
   }
   Serial.printf("loop stack never used: %u bytes\n", (unsigned)uxTaskGetStackHighWaterMark(nullptr));
   wifiBusy = false;
