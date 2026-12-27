@@ -206,6 +206,22 @@ static void checkSinceAndSpeed() {
   check("new texts fit the tile", widest <= TILE_W - 2 * PAD ? "yes" : "no", "yes");
 }
 
+static void checkSavedWifi() {
+  WifiLogin list[3];
+  auto put = [&](const char *ssid, const char *password) {
+    putFirst(list, 3, {ssid, password});
+    String s;
+    for (auto &l : list) s += l.ssid + ":" + l.password + " ";
+    return s;
+  };
+  check("networks, first", put("a", "1"), "a:1 : : ");
+  check("networks, second", put("b", "2"), "b:2 a:1 : ");
+  check("networks, back to the first", put("a", "1"), "a:1 b:2 : ");
+  check("networks, new password", put("b", "3"), "b:3 a:1 : ");
+  check("networks, full", put("c", "4"), "c:4 b:3 a:1 ");
+  check("networks, oldest drops out", put("d", "5"), "d:5 c:4 b:3 ");
+}
+
 static void sampleScreens() {
   wifiBusy = true;  // keep live data out
   timeval tv = {1798315758, 0};
@@ -213,6 +229,7 @@ static void sampleScreens() {
   checkTimeLeft();
   checkSchedule();
   checkSinceAndSpeed();
+  checkSavedWifi();
   const char *names[] = {"on_heating", "off_idle", "battery_low", "stale", "errors"};
   for (int i = 0; i < 5; i++) {
     home = HomeState();

@@ -46,7 +46,7 @@ Firmware paths are relative to `grid-light-4inch/`.
 - Cloud requests run only in `networkTask`; drawing and touch run only in `loop()`. They share data through `home`, guarded by `homeLock`.
 - Set `wifiBusy` while changing Wi-Fi, so the network task pauses.
 - Draw on `canvas` and push it once; drawing straight to `tft` flickers.
-- Save a new Wi-Fi network only after it has connected; otherwise go back to the old one.
+- Save a new Wi-Fi network only after it has connected; otherwise go back to the old one. `rememberWifi` in `src/settings.h` keeps the last six; do not rely on the framework saving them.
 - Show old or missing data as grey "No data", never as the last known state.
 
 ## Known pitfalls

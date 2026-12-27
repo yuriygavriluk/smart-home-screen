@@ -388,7 +388,7 @@ static void checkSerialWifi() {
   if (command != "wifi") return;
   String ssid = readLine(), password = readLine();
   if (ssid.isEmpty()) return;
-  joinWifi({ssid, password}, savedWifi());
+  joinWifi({ssid, password}, currentWifi());
 }
 
 void setup() {
@@ -410,7 +410,9 @@ void setup() {
   WiFi.mode(WIFI_STA);
   wm.setTitle("Grid Light Wi-Fi");
   wm.setShowInfoUpdate(false);
-  WifiLogin wifi = savedWifi();
+  loadWifi();
+  esp_wifi_set_storage(WIFI_STORAGE_RAM);
+  WifiLogin wifi = savedWifi[0];
   if (wifi.ssid.length()) {
     showMessage("Connecting", "to " + wifi.ssid);
     WiFi.begin(wifi.ssid.c_str(), wifi.password.c_str());
@@ -456,11 +458,13 @@ void loop() {
   updatePairs();
   watchTrial();
 
-  // Keep trying the saved network, for example while the router restarts.
-  if (WiFi.status() == WL_CONNECTED || wifiBusy) lastJoin = millis();
-  else if (millis() - lastJoin > 30000) {
+  // Keep trying the saved networks in turn, for example while the router restarts.
+  if (WiFi.status() == WL_CONNECTED || wifiBusy) {
     lastJoin = millis();
-    rejoin(savedWifi());
+    if (savedWifiTrying && !wifiBusy) { rememberWifi(currentWifi()); refreshNow = true; }
+  } else if (millis() - lastJoin > 20000) {
+    lastJoin = millis();
+    joinNextSaved();
   }
 
   if (view != View::Home) {
