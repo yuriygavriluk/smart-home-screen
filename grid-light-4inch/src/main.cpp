@@ -317,6 +317,7 @@ static bool updateFromCloud() {
 #include "yasno.h"
 #include "home.h"
 #include "settings.h"
+#include "cuts.h"
 #include "apps.h"
 #include "self_update.h"
 static String readLine() {

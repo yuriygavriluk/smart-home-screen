@@ -206,16 +206,23 @@ static void drawClimate(int x, const HomeState &s) {
   text(FONT_TEXT, c.heating ? 0x2B1A08 : C_MUTED, middle_center, c.heating ? "Heating on" : "Heating off", left + w / 2, TILE_Y + 195);
 }
 
+static bool scheduleFresh(const Schedule &s, bool clockOk) {
+  return clockOk && s.valid && millis() - s.fetchedAt < YASNO_STALE_MS;
+}
+
 // When the light should come back, or when the next power cut is due.
+// A tap opens the page with all of them (cuts.h).
 static void drawSchedule(const HomeState &s, time_t now, bool clockOk) {
   const int left = 16 + PAD, right = 464 - PAD;
   Outlook o = {"Power cuts", "No data", s.scheduleError.length() ? s.scheduleError : String("asking Yasno...")};
-  bool fresh = clockOk && s.schedule.valid && millis() - s.schedule.fetchedAt < YASNO_STALE_MS;
+  bool fresh = scheduleFresh(s.schedule, clockOk);
   if (fresh) o = outlook(s.schedule, now, gridState(s.deye, now, clockOk));
   canvas.fillSmoothRoundRect(16, WIDE_Y, 448, WIDE_H, 24, C_TILE);
   text(FONT_TEXT, C_MUTED, middle_left, o.label, left, WIDE_Y + 28);
   text(FONT_TEXT, C_MUTED, middle_right, o.source, right, WIDE_Y + 28);
   text(FONT_TITLE, fresh ? C_TEXT : C_MUTED, middle_left, o.value, left, WIDE_Y + 69);
+  canvas.drawWideLine(right - 10, WIDE_Y + 59, right, WIDE_Y + 69, 2, C_MUTED);
+  canvas.drawWideLine(right, WIDE_Y + 69, right - 10, WIDE_Y + 79, 2, C_MUTED);
 }
 
 static void renderHome() {

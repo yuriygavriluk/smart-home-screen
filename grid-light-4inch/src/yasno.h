@@ -116,27 +116,35 @@ static String clockText(time_t t) {
   return s;
 }
 
+// The cuts of a day counted from today: the published plan first, then the usual week.
+static DayKind cutsOfDay(const Schedule &s, time_t now, int day, DayCuts &cuts) {
+  time_t midnight = localTime(now, day);
+  struct tm t;
+  localtime_r(&midnight, &t);
+  char date[11];
+  strftime(date, sizeof date, "%Y-%m-%d", &t);
+  DayKind kind = DayKind::Unknown;
+  cuts = DayCuts();
+  for (const PlannedDay &p : s.planned)
+    if (!strcmp(p.date, date)) { kind = p.kind; cuts = p.cuts; }
+  if (kind == DayKind::Unknown) {
+    cuts = s.week[(t.tm_wday + 6) % 7];
+    if (cuts.count) kind = DayKind::Usual;
+  }
+  if (kind == DayKind::Emergency) cuts = DayCuts();
+  return kind;
+}
+
 static Outlook outlook(const Schedule &s, time_t now, Grid grid) {
   static const int DAYS = 3;
   struct Cut { time_t from, to; bool usual, open; } cuts[DAYS * 10];
   DayKind kinds[DAYS];
   int n = 0;
-  // Today and the next two days: the published plan first, then the usual week.
+  // Today and the next two days.
   for (int d = 0; d < DAYS; d++) {
     time_t midnight = localTime(now, d);
-    struct tm t;
-    localtime_r(&midnight, &t);
-    char date[11];
-    strftime(date, sizeof date, "%Y-%m-%d", &t);
     DayCuts today;
-    kinds[d] = DayKind::Unknown;
-    for (const PlannedDay &p : s.planned)
-      if (!strcmp(p.date, date)) { kinds[d] = p.kind; today = p.cuts; }
-    if (kinds[d] == DayKind::Unknown) {
-      today = s.week[(t.tm_wday + 6) % 7];
-      if (today.count) kinds[d] = DayKind::Usual;
-    }
-    if (kinds[d] == DayKind::Emergency) today = DayCuts();
+    kinds[d] = cutsOfDay(s, now, d, today);
     bool usual = kinds[d] == DayKind::Usual;
     if (n && cuts[n - 1].to == midnight) cuts[n - 1].open = kinds[d] == DayKind::Unknown || kinds[d] == DayKind::Emergency;
     for (int i = 0; i < today.count; i++) {

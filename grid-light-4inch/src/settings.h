@@ -4,7 +4,7 @@
 #include <esp_wifi.h>
 #include "version.h"
 
-enum class View { Home, Settings, Networks, Keyboard, Phone, Apps, Game, Pairs, Software };
+enum class View { Home, Settings, Networks, Keyboard, Phone, Apps, Game, Pairs, Software, Cuts };
 static View view = View::Home;
 static bool uiDirty = true;
 static uint32_t lastTouchAt = 0;
@@ -13,7 +13,7 @@ static const uint32_t PHONE_TIMEOUT_MS = 300000;
 
 static void openView(View v) { view = v; uiDirty = true; lastTouchAt = millis(); }
 
-// In apps.h, pairs.h and self_update.h.
+// In apps.h, pairs.h, self_update.h and cuts.h.
 static void drawApps();
 static void drawGame();
 static bool drawSlide();
@@ -24,6 +24,9 @@ static void tapGame(int x, int y);
 static void tapPairs(int x, int y);
 static void drawSoftware();
 static void tapSoftware(int x, int y);
+static void drawCuts();
+static void tapCuts(int x, int y);
+static void updateCuts();
 
 // ---------- Joining a network ----------
 struct WifiLogin { String ssid, password; };
@@ -335,6 +338,7 @@ static void handleTap(int x, int y) {
     case View::Home:
       if (y < 125 && x >= 412) openView(View::Settings);
       else if (y < 125 && x > 320) openView(View::Apps);
+      else if (y >= WIDE_Y) openView(View::Cuts);
       break;
     case View::Settings:
       if (backTapped(x, y)) openView(View::Home);
@@ -372,12 +376,14 @@ static void handleTap(int x, int y) {
     case View::Game: tapGame(x, y); break;
     case View::Pairs: tapPairs(x, y); break;
     case View::Software: tapSoftware(x, y); break;
+    case View::Cuts: tapCuts(x, y); break;
   }
 }
 
 // Runs from loop(): background work of the open page and the time-out.
 static void updateSettings() {
   if (view == View::Networks) pollScan();
+  if (view == View::Cuts) updateCuts();
   if (view == View::Phone && wm.process()) {
     endPhoneSetup(true);
     return;
@@ -404,6 +410,7 @@ static void renderSettings() {
     case View::Game:     drawGame(); break;
     case View::Pairs:    drawPairs(); break;
     case View::Software: drawSoftware(); break;
+    case View::Cuts:     drawCuts(); break;
   }
   canvas.pushSprite(0, 0);
 }
