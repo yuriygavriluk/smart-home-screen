@@ -10,7 +10,7 @@ Smart home screen for a 4" ESP32-S3 touch panel (Guition ESP32-4848S040C_I), plu
 - The repository and its releases are public. Never put a login, address, email, serial number or Wi-Fi name in the source, tests or commit messages. The board keeps them in its own memory (`src/logins.h`). `tools/private_values.py` checks all of git.
 - Never commit, copy or print the signing key `%USERPROFILE%\.smart-home-screen\update-key.pem`.
 - Publish a release only when the user asks for it.
-- Never hand-edit generated files: `src/fonts_ui.h` comes from `tools/make_fonts.py`.
+- Never hand-edit generated files: `src/fonts_ui.h` comes from `tools/make_fonts.py`, `src/places.h` from `tools/make_places.py`.
 - Do not retry a rejected Deye or Salus login in a loop; the account may lock.
 - The clouds are only read. Ask before adding anything that changes the inverter or thermostat.
 
@@ -23,6 +23,7 @@ Firmware paths are relative to `grid-light-4inch/`.
 - Changing Deye requests, start-up or the network task: `src/main.cpp`.
 - Changing thermostat reading: `src/salus.h`; try it from the PC first with `salus.py`.
 - Changing the Yasno outage schedule: `src/yasno.h`; its page with all days: `src/cuts.h`.
+- Changing the air raid alerts: `src/alerts.h` (requests, city found by internet address); the tile, its page and the city choice: `src/alert_page.h`.
 - Adding an app or changing the games: `src/apps.h` (list and 2048), `src/pairs.h` (Animals), `src/brown_card.h` (Brown card, English for a child), `src/city_drive.h` (3D driving).
 - Changing updates over Wi-Fi: `src/self_update.h`; publishing a version: `tools/release.py`.
 - Changing pins or display timing: `src/display.h`.
@@ -55,5 +56,7 @@ Firmware paths are relative to `grid-light-4inch/`.
 - Do not name anything `Network`, or a file `update.h`; they clash with the ESP32 framework.
 - `verifyRollbackLater` must stay `extern "C"`. Without it a crashing update is never undone; test with a version ending in `.99`, which crashes in the `screentest` build.
 - GPIO 0 (BOOT) is a display data line and GPIO 19/20 are touch and display. Do not use them as a button or for USB.
+- In replies of alerts.in.ua a city has two numbers (its community, and that plus 5000), and `location_oblast_uid` is not the region's number. Match with `covers` in `src/alerts.h`.
+- Ask alerts.in.ua at most 8 times a minute from one network; more can block the token.
 - Cloud replies can arrive cut off. Check they are complete before treating data as missing.
 - Serial reads above 460800 baud can drop bytes. Read large flash areas in 1 MB pieces with retries.
