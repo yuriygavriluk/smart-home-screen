@@ -23,7 +23,7 @@ Firmware paths are relative to `grid-light-4inch/`.
 - Changing Deye requests, start-up or the network task: `src/main.cpp`.
 - Changing thermostat reading: `src/salus.h`; try it from the PC first with `salus.py`.
 - Changing the Yasno outage schedule: `src/yasno.h`; its page with all days: `src/cuts.h`.
-- Adding an app or changing the games: `src/apps.h` (list and 2048), `src/pairs.h` (Animals).
+- Adding an app or changing the games: `src/apps.h` (list and 2048), `src/pairs.h` (Animals), `src/brown_card.h` (Brown card, English for a child).
 - Changing updates over Wi-Fi: `src/self_update.h`; publishing a version: `tools/release.py`.
 - Changing pins or display timing: `src/display.h`.
 - Restoring the factory software: `D:\playground\IOT\backup\original-4848S040-firmware-16MB.bin`, written at `0x0`.

@@ -457,6 +457,7 @@ void loop() {
   updateSettings();
   saveBest();
   updatePairs();
+  updateBrownCard();
   watchTrial();
 
   // Keep trying the saved networks in turn, for example while the router restarts.

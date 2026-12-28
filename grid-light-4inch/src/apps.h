@@ -1,5 +1,5 @@
 // Apps behind the grid button on the main screen: the list of apps and the
-// game 2048 (the game Animals is in pairs.h). To add an app: a new View, one line in APPS, and its draw and tap.
+// game 2048 (Animals is in pairs.h, Brown card in brown_card.h). To add an app: a new View, one line in APPS, and its draw and tap.
 #pragma once
 #include <Preferences.h>
 
@@ -193,6 +193,7 @@ static void drawGame() {
 }
 
 #include "pairs.h"
+#include "brown_card.h"
 
 // ---------- List of apps ----------
 static void icon2048(int x, int y) {
@@ -204,7 +205,8 @@ static void icon2048(int x, int y) {
 static void iconAnimals(int x, int y) { drawAnimal(0, x, y + 4, 32); }
 
 struct App { const char *name; void (*icon)(int x, int y); void (*open)(); };
-static const App APPS[] = {{"2048", icon2048, openGame}, {"Animals", iconAnimals, openPairs}};
+static const App APPS[] = {{"2048", icon2048, openGame}, {"Animals", iconAnimals, openPairs},
+                           {"Brown card", iconBrownCard, openBrownCard}};
 static const int APP_COUNT = sizeof APPS / sizeof APPS[0], APP_W = 138, APP_STEP = 155;
 
 static void drawApps() {

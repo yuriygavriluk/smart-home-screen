@@ -1,11 +1,11 @@
 """Taps through the screen like a finger and saves what it shows as PNG files.
-The board must run the "screentest" build. Uses the pyserial that comes with PlatformIO:
+The board must run the "screentest" build, on COM11 or the port in BOARD_PORT. Uses the pyserial that comes with PlatformIO:
 
   C:\\pio\\penv\\Scripts\\python.exe tools\\ui_test.py OUTDIR step step ...
 
 Steps: reset, log:SECONDS (print the board's messages), tap:X,Y, swipe:X1,Y1,X2,Y2,
 stack (memory the drawing task never needed), updates:URL (look for updates
-there), install (the update found), games (check the 2048 rules and save its screens), animals (the same for Animals), dump:NAME (save the
+there), install (the update found), games (check the 2048 rules and save its screens), animals and brown (the same for Animals and Brown card), dump:NAME (save the
 screen), samples (save the main screen with made-up values), pick:SSID (choose a network
 in the open list), type:TEXT (letters and digits; type:env:VAR reads a password from an
 environment variable, so it is not on the command line).
@@ -14,7 +14,7 @@ Example: reset log:12 dump:home tap:442,36 dump:settings
 """
 import serial,time,zlib,struct,sys,os
 if len(sys.argv)<3: sys.exit(__doc__)
-out=sys.argv[1]; os.makedirs(out,exist_ok=True); s=serial.Serial(); s.port='COM11'; s.baudrate=230400; s.timeout=.3; s.dtr=False; s.rts=False; s.open()
+out=sys.argv[1]; os.makedirs(out,exist_ok=True); s=serial.Serial(); s.port=os.environ.get('BOARD_PORT','COM11'); s.baudrate=230400; s.timeout=.3; s.dtr=False; s.rts=False; s.open()
 L=["1234567890","qwertyuiop","asdfghjkl","zxcvbnm"]
 def png(fn,rows):
     raw=b''.join(b'\0'+r for r in rows); c=lambda k,d: struct.pack('>I',len(d))+k+d+struct.pack('>I',zlib.crc32(k+d))
@@ -68,6 +68,8 @@ for a in sys.argv[2:]:
         s.write(b'games\n'); [getdump() for _ in range(4)]
     elif k=='animals':
         s.write(b'animals\n'); [getdump() for _ in range(6)]; log(1)
+    elif k=='brown':
+        s.write(b'brown\n'); [getdump() for _ in range(11)]; log(1)
     elif k=='dump': time.sleep(.3); s.write(f'dump {v}\n'.encode()); getdump()
     elif k=='type': typ(v)
     elif k=='pick':

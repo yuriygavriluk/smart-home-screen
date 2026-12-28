@@ -451,6 +451,114 @@ static void animalsTest() {
   dealCards();
 }
 
+static int tileWith(const String &word) {
+  for (int i = 0; i < task.tileCount; i++) if (task.tiles[i] == word && !(task.used >> i & 1)) return i;
+  return -1;
+}
+static void tapTile(int i) {
+  TilePlace at[MOST_TILES];
+  placeTiles(at);
+  touchDown(at[i].x + at[i].w / 2, at[i].y + 25);
+}
+static void showBrown(const char *name) { drawBrownCard(); canvas.pushSprite(0, 0); dumpCanvas(name); }
+
+static void brownCardTest() {
+  auto say = [](Form f, int who, int thing) { return makeSentence(f, who, thing).text(); };
+  check("I +", say(PLUS, 0, 0), "I have a ball.");
+  check("honey +", say(PLUS, 0, 6), "I have some honey.");
+  check("friends +", say(PLUS, 4, 10), "He has some friends.");
+  check("friend -", say(MINUS, 4, 1), "He does not have a friend.");
+  check("honey -", say(MINUS, 4, 6), "He does not have any honey.");
+  check("friends -", say(MINUS, 3, 10), "They do not have any friends.");
+  check("ball ?", say(ASK, 1, 0), "Do you have a ball?");
+  check("honey ?", say(ASK, 5, 6), "Does she have any honey?");
+  int bad = 0, wide = 0, rows = 0;
+  // Every sentence, both kinds of task: one right way only, and all of it fits.
+  for (int f = 0; f < 3; f++) for (int who = 0; who < WHO_COUNT; who++) for (int thing = 0; thing < THING_COUNT; thing++) {
+    Sentence s = makeSentence((Form)f, who, thing);
+    wide = max(wide, wordWidth(s.text()));
+    for (int k = 0; k < 6; k++) {
+      task = makeTask(s, k % 2);
+      TilePlace at[MOST_TILES];
+      rows = max(rows, placeTiles(at));
+      for (int i = 0; i < task.tileCount; i++) {
+        if (at[i].x < 4 || at[i].x + at[i].w > 476) bad++;
+        for (int j = 0; j < i; j++) if (task.tiles[i] == task.tiles[j]) bad++;
+        if (f == ASK && task.tiles[i].endsWith("some")) bad++;
+      }
+      if (k % 2) { for (const String &w : s.words) if (tileWith(w) < 0) bad++; }
+      else if (tileWith(s.words[task.gap]) < 0 || task.tileCount < 2) bad++;
+      for (int i = 0; i < 3; i++) if (canvas.loadFont(FONT_TEXT), canvas.textWidth(hintFor(s, i)) > 440) bad++;
+    }
+  }
+  check("tasks have one right way", String(bad), "0");
+  check("tiles fit", rows <= 3 ? "yes" : "no", "yes");
+  Serial.printf("widest sentence %d px\n", wide);
+  check("sentences fit", wide <= 440 ? "yes" : "no", "yes");
+  wide = 0;
+  for (auto &step : EXAMPLES) for (const Example &e : step) wide = max(wide, wordWidth(makeSentence(e.form, e.who, e.thing).text()));
+  check("examples fit the card", CARD_TEXT_X + wide <= 466 ? "yes" : String(wide), "yes");
+
+  uint8_t oldStars[4];
+  memcpy(oldStars, brownStars, 4);
+  openBrownCard();
+  memset(brownStars, 0, 4);
+  const char *cards[] = {"brown_plus", "brown_minus", "brown_ask", "brown_mix"};
+  for (int i = 0; i < 4; i++) { touchDown(16 + i * TAB_STEP + 50, 100); showBrown(cards[i]); }
+  touchDown(70, 100);
+  touchDown(240, 440);
+  check("play starts", String(brownPlaying) + brownStep + taskNumber, "100");
+  // Whole rounds, one step after another; one wrong tap in the first task.
+  int wrongForms = 0, rounds = 0;
+  for (int step = 0; step < 4; step++) {
+    brownStep = step;
+    startTasks();
+    while (!brownDone && rounds < 1000) {
+      rounds++;
+      if (step < 3 && task.s.form != step) wrongForms++;
+      if ((taskNumber < 4) != (task.gap >= 0)) wrongForms++;
+      if (step == 1 && taskNumber == 0) showBrown("brown_gap");
+      if (step == 1 && taskNumber == 0) {
+        int wrong = tileWith(task.s.words[task.gap]) ? 0 : 1;
+        tapTile(wrong);
+        check("a wrong tap gives a hint", String(taskSolved) + (wrongTile == wrong) + (brownHint.length() > 0), "011");
+        showBrown("brown_wrong");
+      }
+      if (task.gap >= 0) tapTile(tileWith(task.s.words[task.gap]));
+      else for (int i = 0; i < 4; i++) {
+        if (step == 1 && taskNumber == 4 && i == 2) showBrown("brown_build");
+        tapTile(tileWith(task.s.words[i]));
+      }
+      if (!taskSolved) wrongForms++;
+      if (step == 2 && taskNumber == 7) showBrown("brown_right");
+      solvedAt = millis() - 3000;
+      updateBrownCard();
+    }
+    if (step == 1) { check("one mistake, still 3 stars", String(goodCount()) + " " + brownStars[1], "7 3"); showBrown("brown_done"); }
+  }
+  check("rounds of 8 tasks", String(rounds) + " " + wrongForms, "32 0");
+  check("stars by right answers", String(brownStarsFor(8)) + brownStarsFor(6) + brownStarsFor(4), "321");
+  brownStep = PLUS;
+  brownDoneAt = millis() - 1000;
+  touchDown(240, 344);
+  check("next card", String(brownPlaying) + brownStep, "01");
+  startTasks();
+  touchDown(34, 36);
+  check("back to the card", String(brownPlaying) + (view == View::BrownCard), "01");
+  touchDown(34, 36);
+  check("back to the apps", String(view == View::Apps), "1");
+  drawApps();
+  dumpCanvas("apps");
+  // All pictures.
+  canvas.fillScreen(C_BG);
+  for (int i = 0; i < THING_COUNT; i++) drawThing(i, i == 3 ? MINUS : PLUS, 80 + i % 4 * 108, 70 + i / 4 * 112, i < 9 ? 42 : 27);
+  dumpCanvas("brown_pictures");
+  brownStep = PLUS;
+  brownPlaying = false;
+  memcpy(brownStars, oldStars, 4);
+  openView(View::Home);
+}
+
 static bool ignoreFinger = true;
 
 static void testCommands() {
@@ -480,6 +588,7 @@ static void testCommands() {
   else if (cmd == "install") { installUpdate(); Serial.println("OK"); }
   else if (cmd == "games") gameTest();
   else if (cmd == "animals") { animalsTest(); Serial.println("DONE"); }
+  else if (cmd == "brown") { brownCardTest(); Serial.println("DONE"); }
   else if (cmd == "stack") Serial.printf("loop stack never used: %u bytes\nOK\n", (unsigned)uxTaskGetStackHighWaterMark(nullptr));
   else if (cmd.startsWith("dump ")) dumpCanvas(cmd.substring(5).c_str());
   else if (cmd == "samples") sampleScreens();
