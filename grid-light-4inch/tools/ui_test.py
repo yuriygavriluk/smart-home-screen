@@ -5,7 +5,7 @@ The board must run the "screentest" build, on COM11 or the port in BOARD_PORT. U
 
 Steps: reset, log:SECONDS (print the board's messages), tap:X,Y, swipe:X1,Y1,X2,Y2,
 stack (memory the drawing task never needed), updates:URL (look for updates
-there), install (the update found), games (check the 2048 rules and save its screens), animals and brown (the same for Animals and Brown card), dump:NAME (save the
+there), install (the update found), games (check the 2048 rules and save its screens), animals, brown and drive (the same for the other games), dump:NAME (save the
 screen), samples (save the main screen with made-up values), pick:SSID (choose a network
 in the open list), type:TEXT (letters and digits; type:env:VAR reads a password from an
 environment variable, so it is not on the command line).
@@ -27,7 +27,7 @@ def log(sec):
         if l: print('   ',l[:170],flush=True)
 def getdump():
     t=time.time(); name=None; rows=[]
-    while time.time()-t<15:
+    while time.time()-t<60:  # a full picture takes long
         l=line()
         if l.startswith('SCREEN '): name=l[7:]; rows=[]
         elif l=='END' and name: png(f'{out}/{name}.png',rows); print('dump',name,len(rows)); return True
@@ -70,6 +70,8 @@ for a in sys.argv[2:]:
         s.write(b'animals\n'); [getdump() for _ in range(6)]; log(1)
     elif k=='brown':
         s.write(b'brown\n'); [getdump() for _ in range(11)]; log(1)
+    elif k=='drive':
+        s.write(b'drive\n'); [getdump() for _ in range(7)]; log(1)
     elif k=='dump': time.sleep(.3); s.write(f'dump {v}\n'.encode()); getdump()
     elif k=='type': typ(v)
     elif k=='pick':

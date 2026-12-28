@@ -559,6 +559,78 @@ static void brownCardTest() {
   openView(View::Home);
 }
 
+static void driveTest() {
+  Serial.printf("internal memory free: %u\n", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+  randomSeed(7);
+  openDrive();
+  Serial.printf("with the game open: %u, buffers %u in %s memory\n", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                (unsigned)sizeof(DriveBuffers), esp_ptr_internal(gb) ? "internal" : "outer");
+  auto show = [](const char *name) { drawDrive(); canvas.pushSprite(0, 0); dumpCanvas(name); };
+  stateFor = 3.2f;
+  show("drive_title");
+  touchDown(240, 240);
+  check("a tap starts", String(driveState == DriveGame::Drive), "1");
+  // Ten minutes on its own: it never enters a house and gets around.
+  int inside = 0, wasted = 0, busted = 0, chased = 0, slow = 0, shots = 0;
+  const int STEPS = 12000;
+  for (int i = 0; i < STEPS; i++) {
+    DriveGame before = driveState;
+    stepDrive(.05f);
+    if (driveState != before) { wasted += driveState == DriveGame::Wasted; busted += driveState == DriveGame::Busted; }
+    inside += blocked(carX, carY);
+    chased += cops[0].on;
+    slow += driveState == DriveGame::Drive && fabsf(carV) < .3f;
+    if (i % 200 == 0) delay(1);
+    if (shots == 0 && i > 160) { show("drive_drive"); shots++; }
+    if (shots == 1 && bannerFor > 1 && missions % 3 == 0 && missions) { show("drive_mission"); shots++; }
+    if (shots == 2 && cops[0].on && i % 100 == 0) { camA = carA + 2.6f; show("drive_police"); camA = carA; shots++; }
+  }
+  check("never inside a house", String(inside), "0");
+  Serial.printf("10 minutes: %d missions, $%ld, wasted %d, busted %d, chased %d%%, standing %d%%\n", missions, money, wasted, busted,
+                chased * 100 / STEPS, slow * 100 / STEPS);
+  check("missions get done", missions >= 10 ? "yes" : "no", "yes");
+  check("keeps moving", slow * 100 / STEPS < 10 ? "yes" : "no", "yes");
+  startDriving();
+  uint32_t city = 0, things = 0, hud = 0, push = 0, walls = 0;
+  for (int i = 0; i < 20; i++) { uint32_t a = micros(); castWalls(); walls += micros() - a; }
+  Serial.printf("walls %lu us\n", (unsigned long)walls / 20);
+  const int FRAMES = 60;
+  for (int i = 0; i < FRAMES; i++) {
+    stepDrive(.05f);
+    drawDrive();
+    uint32_t a = micros(); drawCity();
+    uint32_t b = micros(); drawThings();
+    uint32_t c = micros(); drawDriveHud();
+    uint32_t d = micros(); canvas.pushSprite(0, 0);
+    uint32_t e = micros();
+    city += b - a; things += c - b; hud += d - c; push += e - d;
+  }
+  Serial.printf("one picture: city %lu, things %lu, texts %lu, show %lu ms\n", (unsigned long)city / FRAMES / 1000, (unsigned long)things / FRAMES / 1000,
+                (unsigned long)hud / FRAMES / 1000, (unsigned long)push / FRAMES / 1000);
+  // Steering by hand.
+  startDriving();
+  touchDown(400, 240);
+  for (int i = 0; i < 10; i++) { touchMove(400, 240); stepDrive(.05f); }
+  check("holding right steers right", String(steer > .9f), "1");
+  touchMove(60, 240);
+  for (int i = 0; i < 10; i++) { touchMove(60, 240); stepDrive(.05f); }
+  check("holding left steers left", String(steer < -.9f), "1");
+  driveState = DriveGame::Drive;
+  carV = 4; health = 5;
+  crash(12);
+  wanted = 5;
+  check("no health left", String(driveState == DriveGame::Wasted), "1");
+  show("drive_wasted");
+  driveState = DriveGame::Busted;
+  show("drive_busted");
+  touchDown(34, 36);
+  updateDrive();
+  check("back to the apps, memory given back", String(view == View::Apps) + (gb == nullptr), "11");
+  drawApps();
+  dumpCanvas("apps");
+  openView(View::Home);
+}
+
 static bool ignoreFinger = true;
 
 static void testCommands() {
@@ -589,6 +661,7 @@ static void testCommands() {
   else if (cmd == "games") gameTest();
   else if (cmd == "animals") { animalsTest(); Serial.println("DONE"); }
   else if (cmd == "brown") { brownCardTest(); Serial.println("DONE"); }
+  else if (cmd == "drive") { driveTest(); Serial.println("DONE"); }
   else if (cmd == "stack") Serial.printf("loop stack never used: %u bytes\nOK\n", (unsigned)uxTaskGetStackHighWaterMark(nullptr));
   else if (cmd.startsWith("dump ")) dumpCanvas(cmd.substring(5).c_str());
   else if (cmd == "samples") sampleScreens();

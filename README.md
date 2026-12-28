@@ -6,6 +6,7 @@ Software for a 4" touch panel (Guition ESP32-4848S040C_I, ESP32-S3) that shows:
 - the room temperature and heating (Salus RT310i thermostat)
 - when the light is expected back (Yasno outage schedule, Ukraine); a tap shows all known power cuts for 7 days
 - three small games: 2048, Animals, and Brown card, which teaches English sentences with "have"
+- City Drive: a tiny 3D city with cars and police
 
 It installs new versions over Wi-Fi from the releases of this repository. The board accepts
 only releases signed with the owner's key, and goes back to the old version if a new one
