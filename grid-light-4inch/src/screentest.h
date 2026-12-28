@@ -115,10 +115,11 @@ static void checkSchedule() {
   auto say = [&](const char *what, const Schedule &s, time_t now, Grid g, const char *want) {
     Outlook o = outlook(s, now, g);
     check(what, o.label + " | " + o.value + " | " + o.source, want);
-    canvas.loadFont(FONT_TITLE);
-    widest = max(widest, (int)canvas.textWidth(o.value) + 30);  // room for the arrow
+    canvas.loadFont(cutsFont(o.value));
+    widest = max(widest, (int)canvas.textWidth(o.value));
     canvas.loadFont(FONT_TEXT);
-    widest = max(widest, (int)canvas.textWidth(o.label) + 20 + (int)canvas.textWidth(o.source));
+    widest = max<int>(widest, canvas.textWidth(o.label) + 20);  // room for the arrow
+    widest = max<int>(widest, canvas.textWidth(o.source));
   };
   Schedule plan = usualWeek(), none, week = usualWeek();  // 21 Dec 2026 is a Monday
   plan.planned[0] = fakeDay("2026-12-22", "ScheduleApplies", CUT_13_20);
@@ -153,7 +154,8 @@ static void checkSchedule() {
   none.planned[0] = fakeDay("2026-12-27", "EmergencyShutdowns", "[]");
   say("emergency, no light", none, clockTime(27, 1), Grid::Off, "Light expected | Time not known | no schedule");
   say("emergency, light", none, clockTime(27, 1), Grid::On, "Power cuts | Emergency cuts | no schedule");
-  check("texts fit the wide tile", widest <= 448 - 2 * PAD ? "yes" : "no", "yes");
+  Serial.printf("widest text %d of %d px\n", widest, CUTS_TILE_W - 2 * PAD);
+  check("texts fit the cuts tile", widest <= CUTS_TILE_W - 2 * PAD ? "yes" : "no", "yes");
 }
 
 // One day of Deye's history: a letter per 5 minutes, "o" on, "-" off, "?" no voltage.
@@ -631,6 +633,160 @@ static void driveTest() {
   openView(View::Home);
 }
 
+// One alert in the shape alerts.in.ua uses.
+static void addAlert(JsonDocument &doc, const char *uid, const char *type, const char *title, const char *region,
+                     const char *kind, const char *level, const char *since, const char *threat = nullptr) {
+  JsonObject a = doc["alerts"].add<JsonObject>();
+  a["location_uid"] = uid; a["location_type"] = type; a["location_title_en"] = title; a["location_oblast"] = region;
+  a["alert_type"] = kind; a["alert_level"] = level; a["started_at"] = since;
+  if (threat) a["threats"][0]["threat_type"] = threat;
+}
+static const char *DNIPRO_REGION = "Дніпропетровська область";
+
+static void alertsTest() {
+  wifiBusy = true;
+  timeval tv = {1798315758, 0};  // Saturday, 26 December, 22:09
+  settimeofday(&tv, nullptr);
+  const int oldChoice = chosenPlace, oldFound = foundPlace;
+  // What one alert with this number means for a city: - none, ? possible, ! alert.
+  auto meaning = [&](const char *city, const char *uid, const char *level = "red") {
+    JsonDocument doc;
+    addAlert(doc, uid, "raion", "X raion", "", "air_raid", level, "2026-12-26T19:21:18.934Z");
+    AlertState s;
+    parseAlerts(doc["alerts"], placeNamed(city), s);
+    return String(s.level == Danger::None ? "-" : s.level == Danger::Possible ? "?" : "!");
+  };
+  check("Dnipro: region, district, community, city", meaning("Dnipro", "9") + meaning("Dnipro", "44") + meaning("Dnipro", "332") + meaning("Dnipro", "5332"), "!!!!");
+  check("Dnipro: other places", meaning("Dnipro", "48") + meaning("Dnipro", "5351") + meaning("Dnipro", "22") + meaning("Dnipro", "33"), "----");
+  check("Dnipro: yellow level", meaning("Dnipro", "44", "yellow"), "?");
+  check("Kharkiv has its own alerts", meaning("Kharkiv", "22") + meaning("Kharkiv", "124") + meaning("Kharkiv", "1293") + meaning("Kharkiv", "6293"), "--!!");
+  check("Kyiv: city, region", meaning("Kyiv", "31") + meaning("Kyiv", "14") + meaning("Kyiv", "0"), "!--");
+  check("UTC time", String((long)utcTime("2026-12-26T20:09:18.934Z")), "1798315758");
+  check("UTC time, leap day", String((long)utcTime("2024-02-29T00:00:00.000Z")), "1709164800");
+  check("bad time", String((long)utcTime("")), "0");
+  auto named = [](const char *n) { int i = placeNamed(n); return String(i < 0 ? "?" : PLACES[i].name); };
+  check("spellings", named("Kiev") + " " + named("Odessa") + " " + named("Zaporizhzhya") + " " + named("Kryvyy Rih") + " " + named("Dnipropetrovsk") + " " + named("Kharkov"),
+        "Kyiv Odesa Zaporizhzhia Kryvyi Rih Dnipro Kharkiv");
+  check("not a city", named("Warsaw") + named("") + named("A"), "???");
+  chosenPlace = foundPlace = -1;
+  String place = PLACES[alertPlace()].name;
+  foundPlace = placeNamed("Poltava");
+  place += String(" ") + PLACES[alertPlace()].name;
+  chosenPlace = placeNamed("Lviv");
+  check("default, found, chosen", place + " " + PLACES[alertPlace()].name, "Dnipro Poltava Lviv");
+  auto search = [](const char *t) {
+    int rows[CITY_ROWS];
+    String s;
+    cityMatches(t, rows);
+    for (int r : rows) s += r == NO_CITY ? String("-,") : r == AUTOMATIC ? String("auto,") : String(PLACES[r].name) + ",";
+    return s;
+  };
+  check("search, nothing typed", search(""), "auto,Dnipro,Kyiv,");
+  check("search, start of a name", search("dn"), "Dnipro,Bilhorod-Dnistrovskyi,Novodnistrovsk,");
+  check("search, two words", search("krivyi") + search("kryvyir"), "-,-,-,Kryvyi Rih,-,-,");
+
+  canvas.loadFont(FONT_TEXT);
+  int wide = 0, tile = 0;
+  for (const Place &p : PLACES) {
+    wide = max<int>(wide, canvas.textWidth(p.name));
+    if (canvas.textWidth(p.name) > ALERT_W - 10) tile++;
+  }
+  Serial.printf("widest city %d px, %d of %d are shortened on the tile\n", wide, tile, PLACE_COUNT);
+  bool words = true;
+  for (const char *w : {"No alert", "No data", "Threat", "Alert"}) words = words && canvas.textWidth(w) <= ALERT_W - 10;
+  check("words fit the tile", words ? "yes" : "no", "yes");
+  check("last line fits", canvas.textWidth("alerts.in.ua, checked 20:00. Can be late.") <= 440 ? "yes" : "no", "yes");
+  canvas.loadFont(FONT_TITLE);
+  check("kinds fit", canvas.textWidth("Air raid alert") <= 408 && canvas.textWidth("Possible threat") <= 408 ? "yes" : "no", "yes");
+
+  // The screens.
+  for (int i = 0; i < 4; i++) {
+    home = HomeState();
+    home.deye = fakeDeye("232.80", "50.00", "84", 60, "106", "-2130", 4000);
+    home.climate = fakeClimate("", "2150", "2200", "1", "0", "1");
+    home.schedule = usualWeek();
+    chosenPlace = i == 1 ? placeNamed("Korsun-Shevchenkivskyi") : placeNamed("Dnipro");
+    JsonDocument doc;
+    doc["alerts"].to<JsonArray>();
+    if (i == 0) {
+      addAlert(doc, "44", "raion", "Dnipro raion", DNIPRO_REGION, "air_raid", "yellow", "2026-12-26T17:00:00.000Z", "drones");
+      addAlert(doc, "332", "hromada", "Dniprovska terytorialna hromada", DNIPRO_REGION, "air_raid", "red", "2026-12-26T19:21:18.934Z", "ballistic_missiles");
+      addAlert(doc, "5332", "city", "Dnipro city", DNIPRO_REGION, "air_raid", "red", "2026-12-26T19:20:18.934Z", "cruise_missiles");
+      for (const char *d : {"Synelnykove raion", "Nikopol raion", "Pavlohrad raion", "Kryvyi Rih raion", "Samarivskyi raion", "Kamianka raion"})
+        addAlert(doc, "48", "raion", d, DNIPRO_REGION, "air_raid", "red", "2026-12-26T19:21:18.934Z");
+      addAlert(doc, "351", "hromada", "Nikopolska terytorialna hromada", DNIPRO_REGION, "artillery_shelling", "yellow", "2026-12-26T19:21:18.934Z");
+      addAlert(doc, "5351", "city", "Nikopol city", DNIPRO_REGION, "artillery_shelling", "yellow", "2026-12-26T19:21:18.934Z");
+      addAlert(doc, "124", "raion", "Kharkiv raion", "Харківська область", "air_raid", "red", "2026-12-26T19:21:18.934Z");
+    }
+    if (i == 1) addAlert(doc, "24", "oblast", "Cherkasy Oblast", "Черкаська область", "air_raid", "yellow", "2026-12-25T19:21:18.934Z", "tactic_aircraft_activity");
+    parseAlerts(doc["alerts"], alertPlace(), home.alert);
+    home.alert.fetchedAt = millis();
+    if (i == 0) {
+      const AlertState &s = home.alert;
+      check("the worst level counts", String((int)s.level) + " " + s.kind + ", " + sinceWhen(s.since, time(nullptr)) + ", " + s.threats, "2 Air raid alert, since 21:20, drones, ballistic missiles, cruise missiles");
+      check("nearby, red", s.nearRed, "Synelnykove district, Nikopol district, Pavlohrad district, Kryvyi Rih district, Samarivskyi district, Kamianka district");
+      check("nearby, community not repeated", s.nearYellow, "Nikopol");
+      canvas.loadFont(FONT_TEXT);
+      check("long list is cut", shortList(s.nearRed, 410), "Synelnykove district, Nikopol district and 4 more");
+    }
+    if (i == 3) {
+      check("fresh data", String(alertFresh(home.alert)), "1");
+      home.alert.fetchedAt = millis() - ALERTS_STALE_MS;
+      check("old data is no data", alertLook(home.alert).word, "No data");
+      home.alertError = "alerts.in.ua unreachable";
+    }
+    const char *names[] = {"red", "yellow", "none", "no_data"};
+    renderHome();
+    dumpCanvas((String("alert_home_") + names[i]).c_str());
+    drawAlertPage();
+    canvas.pushSprite(0, 0);
+    dumpCanvas((String("alert_page_") + names[i]).c_str());
+  }
+  // Taps. Nothing is saved: the choice below is put back at the end.
+  openView(View::Home);
+  handleTap(410, 410); bool page = view == View::Alert;
+  handleTap(240, 440); bool city = view == View::City;
+  for (int x : {168, 312}) handleTap(x, x == 168 ? 300 : 440);  // R, N
+  String typedText = cityTyped;
+  handleTap(445, 440); handleTap(445, 440);
+  check("typing and deleting", typedText + "/" + cityTyped, "rn/");
+  handleTap(72 + 4 * 48 + 24, 440);  // B
+  handleTap(7 * 48 + 24, 300);       // I
+  check("typed", cityTyped, "bi");
+  drawCityChoice();
+  canvas.pushSprite(0, 0);
+  dumpCanvas("alert_city_typed");
+  cityTyped = "";
+  chosenPlace = -1;
+  foundPlace = placeNamed("Poltava");
+  drawCityChoice();
+  canvas.pushSprite(0, 0);
+  dumpCanvas("alert_city");
+  handleTap(240, 190);
+  bool chosen = view == View::Alert && PLACES[chosenPlace].uid == 332;
+  Preferences p;
+  p.begin("alerts", true);
+  bool saved = p.getInt("city", 0) == 332;
+  p.end();
+  check("page, city list, choice, saved", String(page) + city + chosen + saved, "1111");
+  handleTap(34, 36); bool back = view == View::Home;
+  handleTap(240, 410); bool cuts = view == View::Cuts;
+  openView(View::Settings);
+  drawSettings();
+  dumpCanvas("settings");
+  handleTap(240, 234); bool fromSettings = view == View::City;
+  handleTap(34, 36); bool backToSettings = view == View::Settings;
+  check("back, cuts, from settings, back", String(back) + cuts + fromSettings + backToSettings, "1111");
+  handleTap(240, 300);
+  check("software still opens", String(view == View::Software), "1");
+  openView(View::Home);
+  chosenPlace = oldChoice;
+  foundPlace = oldFound;
+  savePlace(oldChoice);
+  wifiBusy = false;
+  refreshNow = true;
+}
+
 static bool ignoreFinger = true;
 
 static void testCommands() {
@@ -662,6 +818,7 @@ static void testCommands() {
   else if (cmd == "animals") { animalsTest(); Serial.println("DONE"); }
   else if (cmd == "brown") { brownCardTest(); Serial.println("DONE"); }
   else if (cmd == "drive") { driveTest(); Serial.println("DONE"); }
+  else if (cmd == "alerts") { alertsTest(); Serial.println("DONE"); }
   else if (cmd == "stack") Serial.printf("loop stack never used: %u bytes\nOK\n", (unsigned)uxTaskGetStackHighWaterMark(nullptr));
   else if (cmd.startsWith("dump ")) dumpCanvas(cmd.substring(5).c_str());
   else if (cmd == "samples") sampleScreens();

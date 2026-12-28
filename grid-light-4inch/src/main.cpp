@@ -5,6 +5,7 @@
 //                plus a bar with the battery charge left   (Deye Cloud)
 //                and, without grid, about how long it will last
 //   Temperature  room temperature and whether heating is on (Salus RT310i)
+//   Alerts       air raid alerts for one city                 (alerts.in.ua)
 // The tiles are drawn in home.h, the thermostat is read in salus.h.
 //
 // Wi-Fi: tap the gear (top right) to pick a network and type its password, or
@@ -315,9 +316,11 @@ static bool updateFromCloud() {
 
 #include "salus.h"
 #include "yasno.h"
+#include "alerts.h"
 #include "home.h"
 #include "settings.h"
 #include "cuts.h"
+#include "alert_page.h"
 #include "apps.h"
 #include "self_update.h"
 static String readLine() {
@@ -334,10 +337,26 @@ static String readLine() {
 // Cloud requests can take many seconds, so they run beside the screen.
 static void networkTask(void *) {
   uint32_t nextDeye = millis(), nextClimate = millis(), nextSchedule = millis();
+  uint32_t nextAlerts = millis(), nextPlace = millis();
   uint32_t nextCheck = millis() + (onTrial ? 0 : 20000);
   for (;;) {
     if (wifiBusy) { delay(100); continue; }
-    if (refreshNow) { refreshNow = false; nextDeye = nextClimate = nextSchedule = millis(); }
+    if (refreshNow) { refreshNow = false; nextDeye = nextClimate = nextSchedule = nextAlerts = nextPlace = millis(); }
+    if (alertsNow) { alertsNow = false; nextAlerts = millis(); }
+    if (chosenPlace < 0 && (int32_t)(millis() - nextPlace) >= 0) {  // before the alerts, which need it
+      nextPlace = millis() + (findPlace() ? PLACE_AGAIN_MS : PLACE_RETRY_MS);
+      nextAlerts = millis();
+    }
+    if ((int32_t)(millis() - nextAlerts) >= 0) {
+      bool ok = updateAlerts();
+      if (!ok) Serial.printf("Alerts update failed: %s\n", alertError.c_str());
+      xSemaphoreTake(homeLock, portMAX_DELAY);
+      home.alert = alertState;
+      home.alertError = alertError;
+      homeChanged = true;
+      xSemaphoreGive(homeLock);
+      nextAlerts = millis() + alertRetryMs;
+    }
     if ((int32_t)(millis() - nextDeye) >= 0) {
       bool ok = updateFromCloud();
       if (!ok) Serial.printf("Deye update failed: %s\n", lastError.c_str());
@@ -412,6 +431,7 @@ void setup() {
   wm.setTitle("Grid Light Wi-Fi");
   wm.setShowInfoUpdate(false);
   loadWifi();
+  loadPlace();
   esp_wifi_set_storage(WIFI_STORAGE_RAM);
   WifiLogin wifi = savedWifi[0];
   if (wifi.ssid.length()) {

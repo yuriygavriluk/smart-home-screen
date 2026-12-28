@@ -10,6 +10,8 @@ struct HomeState {
   String   climateError;
   Schedule schedule;
   String   scheduleError;
+  AlertState alert;
+  String   alertError;
 };
 static HomeState home;
 static SemaphoreHandle_t homeLock = xSemaphoreCreateMutex();
@@ -27,7 +29,9 @@ static const uint32_t C_GREY   = 0x3B4753;
 static const uint32_t C_WARM   = 0xF0A35A;
 
 static const int TILE_Y = 112, TILE_W = 216, TILE_H = 236, PAD = 20;
-static const int WIDE_Y = 360, WIDE_H = 104;  // full-width tile at the bottom
+static const int WIDE_Y = 360, WIDE_H = 104, CUTS_TILE_W = 328;  // the bottom row: power cuts, and alerts beside them
+
+static void drawAlertTile(const HomeState &s);  // in alert_page.h
 
 static void text(const uint8_t *font, uint32_t color, textdatum_t datum,
                  const String &s, int x, int y) {
@@ -126,15 +130,18 @@ static String timeLeftText(int soc, float homeAverage) {
   return "~" + String(lroundf(hours)) + " h left";
 }
 
+static String sinceWhen(time_t since, time_t now) {
+  struct tm t;
+  localtime_r(&since, &t);
+  char s[20];
+  strftime(s, sizeof s, since >= localTime(now, 0) ? "since %H:%M" : since >= localTime(now, -6) ? "since %a %H:%M" : "since %d %b", &t);
+  return s;
+}
+
 // Since when the grid is on or off. Empty when unknown.
 static String sinceText(const Reading &r, time_t now) {
   if (r.gridSinceLong) return "for over a week";
-  if (!r.gridSince) return "";
-  struct tm t;
-  localtime_r(&r.gridSince, &t);
-  char s[20];
-  strftime(s, sizeof s, r.gridSince >= localTime(now, 0) ? "since %H:%M" : r.gridSince >= localTime(now, -6) ? "since %a %H:%M" : "since %d %b", &t);
-  return s;
+  return r.gridSince ? sinceWhen(r.gridSince, now) : String();
 }
 
 // How fast the battery changes, in whole percent: real cuts differ from this by
@@ -210,19 +217,25 @@ static bool scheduleFresh(const Schedule &s, bool clockOk) {
   return clockOk && s.valid && millis() - s.fetchedAt < YASNO_STALE_MS;
 }
 
+// The big font, or a smaller one for a text too wide for the power cuts tile.
+static const uint8_t *cutsFont(const String &value) {
+  canvas.loadFont(FONT_TITLE);
+  return canvas.textWidth(value) <= CUTS_TILE_W - 2 * PAD ? FONT_TITLE : FONT_WORD;
+}
+
 // When the light should come back, or when the next power cut is due.
 // A tap opens the page with all of them (cuts.h).
 static void drawSchedule(const HomeState &s, time_t now, bool clockOk) {
-  const int left = 16 + PAD, right = 464 - PAD;
+  const int left = 16 + PAD, right = 16 + CUTS_TILE_W - PAD;
   Outlook o = {"Power cuts", "No data", s.scheduleError.length() ? s.scheduleError : String("asking Yasno...")};
   bool fresh = scheduleFresh(s.schedule, clockOk);
   if (fresh) o = outlook(s.schedule, now, gridState(s.deye, now, clockOk));
-  canvas.fillSmoothRoundRect(16, WIDE_Y, 448, WIDE_H, 24, C_TILE);
-  text(FONT_TEXT, C_MUTED, middle_left, o.label, left, WIDE_Y + 28);
-  text(FONT_TEXT, C_MUTED, middle_right, o.source, right, WIDE_Y + 28);
-  text(FONT_TITLE, fresh ? C_TEXT : C_MUTED, middle_left, o.value, left, WIDE_Y + 69);
-  canvas.drawWideLine(right - 10, WIDE_Y + 59, right, WIDE_Y + 69, 2, C_MUTED);
-  canvas.drawWideLine(right, WIDE_Y + 69, right - 10, WIDE_Y + 79, 2, C_MUTED);
+  canvas.fillSmoothRoundRect(16, WIDE_Y, CUTS_TILE_W, WIDE_H, 24, C_TILE);
+  text(FONT_TEXT, C_MUTED, middle_left, o.label, left, WIDE_Y + 22);
+  text(FONT_TEXT, C_MUTED, middle_left, o.source, left, WIDE_Y + 84);
+  text(cutsFont(o.value), fresh ? C_TEXT : C_MUTED, middle_left, o.value, left, WIDE_Y + 54);
+  canvas.drawWideLine(right - 8, WIDE_Y + 14, right, WIDE_Y + 22, 2, C_MUTED);
+  canvas.drawWideLine(right, WIDE_Y + 22, right - 8, WIDE_Y + 30, 2, C_MUTED);
 }
 
 static void renderHome() {
@@ -237,5 +250,6 @@ static void renderHome() {
   drawDeye(16, s, now, clockOk);
   drawClimate(248, s);
   drawSchedule(s, now, clockOk);
+  drawAlertTile(s);
   canvas.pushSprite(0, 0);
 }
