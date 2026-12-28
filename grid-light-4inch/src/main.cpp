@@ -457,6 +457,8 @@ void loop() {
   updateSettings();
   saveBest();
   updatePairs();
+  updateBrownCard();
+  updateDrive();
   watchTrial();
 
   // Keep trying the saved networks in turn, for example while the router restarts.
@@ -480,5 +482,5 @@ void loop() {
     }
   }
 
-  delay(10);
+  delay(view == View::DriveGame ? 1 : 10);
 }

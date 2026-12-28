@@ -5,12 +5,12 @@ a login changes or the whole flash is erased. Updates over Wi-Fi do not touch th
 
 Deye and address: device_logins.json. Salus: salus_config.json. "show" only lists what
 is set. --test is for the "screentest" build. Values are never printed."""
-import sys, time
+import os, sys, time
 import serial
 from private_values import device_logins
 
 s = serial.Serial()
-s.port, s.baudrate, s.timeout = "COM11", 230400 if "--test" in sys.argv else 115200, 0.3
+s.port, s.baudrate, s.timeout = os.environ.get("BOARD_PORT", "COM11"), 230400 if "--test" in sys.argv else 115200, 0.3
 s.dtr = s.rts = False
 s.open()
 
