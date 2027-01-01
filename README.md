@@ -10,14 +10,15 @@ Software for a 4" touch panel (Guition ESP32-4848S040C_I, ESP32-S3) that shows:
 - three small games: 2048, Animals, and Brown card, which teaches English sentences with "have"
 - City Drive: a tiny 3D city with cars and police
 
-It installs new versions over Wi-Fi from the releases of this repository. The board accepts
+It installs new versions over Wi-Fi from the releases of this repository, by itself, about 10 minutes after they appear. The board accepts
 only releases signed with the owner's key, and goes back to the old version if a new one
 does not work.
 
 Logins are never part of the program. They are sent to the board once over USB with
 `grid-light-4inch/tools/device_logins.py`, from a `device_logins.json` that git ignores.
 
-The city for alerts is found from the internet address (ip-api.com), which is only a guess. Choose it by hand in
-Settings, "Alert city". Dnipro is used when it cannot be found.
+The location is used for the alerts and for the temperature outside (open-meteo.com), shown beside the clock. It is
+found from the internet address (ip-api.com), which is only a guess. Choose it by hand in Settings, "Location". Dnipro is
+used when it cannot be found.
 
 Fonts: Montserrat, SIL Open Font License. How to build and test: see [AGENTS.md](AGENTS.md).

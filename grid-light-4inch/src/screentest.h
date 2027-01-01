@@ -145,10 +145,10 @@ static void checkSchedule() {
   say("usual, over midnight", week, clockTime(24, 23), Grid::Off, "Light expected | At ~05:00 | usual schedule");
   say("usual, next", week, clockTime(24, 12), Grid::On, "Next power cut | ~13:00 - 20:00 | usual schedule");
   say("empty day of the usual week, no light", week, clockTime(27, 1), Grid::Off, "Light expected | Time not known | no schedule yet");
-  say("empty day of the usual week, light", week, clockTime(27, 1), Grid::On, "Power cuts | Not known | no schedule yet");
-  say("nothing at all", none, clockTime(27, 1), Grid::On, "Power cuts | Not known | no schedule yet");
+  say("empty day of the usual week, light", week, clockTime(27, 1), Grid::On, "Power cuts | No schedule | Yasno has not published it");
+  say("nothing at all", none, clockTime(27, 1), Grid::On, "Power cuts | No schedule | Yasno has not published it");
   none.planned[0] = fakeDay("2026-12-27", "WaitingForSchedule", CLEAR);
-  say("clear but not confirmed", none, clockTime(27, 1), Grid::On, "Power cuts | Not known | no schedule yet");
+  say("clear but not confirmed", none, clockTime(27, 1), Grid::On, "Power cuts | No schedule | Yasno has not published it");
   none.planned[0] = fakeDay("2026-12-27", "ScheduleApplies", CLEAR);
   say("clear and confirmed", none, clockTime(27, 1), Grid::On, "Power cuts | None today | Yasno plan");
   none.planned[0] = fakeDay("2026-12-27", "EmergencyShutdowns", "[]");
@@ -429,7 +429,7 @@ static void animalsTest() {
     tapCard(i); runPairs(200);
     tapCard(cardWith(cards[i].animal, i)); runPairs(200);
   }
-  runPairs(1000);
+  runPairs(1500);
   check("won, best kept", String(pairsWon) + " " + tries + " " + bestTries[0], "1 8 8");
   dumpCanvas("animals_won");
   touchDown(240, 350);
@@ -669,11 +669,11 @@ static void alertsTest() {
         "Kyiv Odesa Zaporizhzhia Kryvyi Rih Dnipro Kharkiv");
   check("not a city", named("Warsaw") + named("") + named("A"), "???");
   chosenPlace = foundPlace = -1;
-  String place = PLACES[alertPlace()].name;
+  String place = PLACES[currentPlace()].name;
   foundPlace = placeNamed("Poltava");
-  place += String(" ") + PLACES[alertPlace()].name;
+  place += String(" ") + PLACES[currentPlace()].name;
   chosenPlace = placeNamed("Lviv");
-  check("default, found, chosen", place + " " + PLACES[alertPlace()].name, "Dnipro Poltava Lviv");
+  check("default, found, chosen", place + " " + PLACES[currentPlace()].name, "Dnipro Poltava Lviv");
   auto search = [](const char *t) {
     int rows[CITY_ROWS];
     String s;
@@ -719,7 +719,7 @@ static void alertsTest() {
       addAlert(doc, "124", "raion", "Kharkiv raion", "Харківська область", "air_raid", "red", "2026-12-26T19:21:18.934Z");
     }
     if (i == 1) addAlert(doc, "24", "oblast", "Cherkasy Oblast", "Черкаська область", "air_raid", "yellow", "2026-12-25T19:21:18.934Z", "tactic_aircraft_activity");
-    parseAlerts(doc["alerts"], alertPlace(), home.alert);
+    parseAlerts(doc["alerts"], currentPlace(), home.alert);
     home.alert.fetchedAt = millis();
     if (i == 0) {
       const AlertState &s = home.alert;
@@ -745,7 +745,8 @@ static void alertsTest() {
   // Taps. Nothing is saved: the choice below is put back at the end.
   openView(View::Home);
   handleTap(410, 410); bool page = view == View::Alert;
-  handleTap(240, 440); bool city = view == View::City;
+  handleTap(240, 440); bool city = view == View::Alert;  // no button there any more
+  handleTap(34, 36); handleTap(442, 28); handleTap(240, 234); city = city && view == View::City;
   for (int x : {168, 312}) handleTap(x, x == 168 ? 300 : 440);  // R, N
   String typedText = cityTyped;
   handleTap(445, 440); handleTap(445, 440);
@@ -763,7 +764,7 @@ static void alertsTest() {
   canvas.pushSprite(0, 0);
   dumpCanvas("alert_city");
   handleTap(240, 190);
-  bool chosen = view == View::Alert && PLACES[chosenPlace].uid == 332;
+  bool chosen = view == View::Settings && PLACES[chosenPlace].uid == 332;
   Preferences p;
   p.begin("alerts", true);
   bool saved = p.getInt("city", 0) == 332;

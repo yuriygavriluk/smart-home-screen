@@ -3,6 +3,7 @@
 // what is signed with the key on the owner's computer. It writes the new version
 // beside the old one, and keeps it only once it has got online and checked for
 // updates by itself; otherwise the old version starts again.
+// New versions install by themselves, without a tap, when nobody uses the screen.
 #pragma once
 #include <Update.h>
 #include <esp_ota_ops.h>
@@ -19,7 +20,9 @@ MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE6NeOgl33LQzP9+1aWr268dpzCHc4
 0eN/1PYnD91Oksd5va1lVx42yEV39M/Kt4z/vcGRizVCJco4EhJyrIStCw==
 -----END PUBLIC KEY-----
 )";
-static const uint32_t UPDATE_CHECK_MS = 6 * 3600000UL, UPDATE_RETRY_MS = 30 * 60000UL;
+static const uint32_t UPDATE_CHECK_MS = 10 * 60000UL, UPDATE_RETRY_MS = 10 * 60000UL;
+static const uint32_t UNUSED_MS = 30000, INSTALL_AGAIN_MS = 30 * 60000UL;
+static const int MAX_TRIES = 3;  // starts of one version: a power cut can spoil one too
 #ifdef SCREEN_TEST
 static const uint32_t TRIAL_MS = 60000;
 #else
@@ -61,6 +64,23 @@ static void watchTrial() {
   showMessage("Going back", "The new version did not work.");
   delay(1500);
   esp_ota_mark_app_invalid_rollback_and_reboot();
+}
+
+// ---------- How often a version was tried ----------
+static int triesOf(const String &version) {
+  Preferences p;
+  int n = 0;
+  if (p.begin("update", true) && p.isKey("version") && p.getString("version") == version) n = p.getInt("tries", 0);
+  p.end();
+  return n;
+}
+static void countTry(const String &version) {
+  int n = triesOf(version) + 1;
+  Preferences p;
+  if (!p.begin("update", false)) return;
+  p.putString("version", version);
+  p.putInt("tries", n);
+  p.end();
 }
 
 // ---------- Checks ----------
@@ -205,16 +225,17 @@ static String downloadUpdate(const Release &r) {
   return problem;
 }
 
-static void installUpdate() {
+static bool installUpdate() {
   xSemaphoreTake(homeLock, portMAX_DELAY);
   Release r = offered;
   xSemaphoreGive(homeLock);
-  if (r.version.isEmpty()) return;
+  if (r.version.isEmpty()) return false;
   Serial.printf("Installing %s\n", r.version.c_str());
   wifiBusy = true;  // the clouds can wait
   drawProgress(0);
   String problem = WiFi.status() == WL_CONNECTED ? downloadUpdate(r) : "Wi-Fi not connected";
   if (problem.isEmpty()) {
+    countTry(r.version);
     Serial.printf("Installed %s, restarting\n", r.version.c_str());
     showMessage("Restarting", "with version " + r.version);
     delay(1200);
@@ -225,7 +246,22 @@ static void installUpdate() {
   updateStatus = "Not installed: " + problem;
   xSemaphoreGive(homeLock);
   wifiBusy = false;
-  openView(View::Software);
+  return false;
+}
+
+// Called from loop(): installs a new version once nobody uses the screen. One that
+// was undone MAX_TRIES times waits for a tap, or for the next version.
+static void autoUpdate() {
+  static uint32_t notBefore = 0;
+  if (!updateReady || onTrial || wifiBusy || checking || view != View::Home) return;
+  if (millis() - lastTouchAt < UNUSED_MS || (int32_t)(millis() - notBefore) < 0) return;
+  notBefore = millis() + INSTALL_AGAIN_MS;
+  xSemaphoreTake(homeLock, portMAX_DELAY);
+  String version = offered.version;
+  xSemaphoreGive(homeLock);
+  if (triesOf(version) >= MAX_TRIES) return;
+  installUpdate();
+  uiDirty = true;
 }
 
 // ---------- Page in the settings ----------
@@ -239,7 +275,7 @@ static void drawSoftware() {
   text(FONT_TEXT, C_TEXT, middle_right, APP_VERSION, 444, 100);
   bool ready = r.version.length();
   if (checking || checkNow) status = "Checking...";
-  else if (status.isEmpty()) status = checkedAt ? ready ? "" : "This is the newest version." : "Not checked yet";
+  else if (status.isEmpty()) status = checkedAt ? ready ? "" : "This is the newest version. New ones install by themselves." : "Not checked yet";
   if (status.isEmpty() && esp_ota_get_last_invalid_partition()) status = "The last update did not work and was undone.";
   if (ready) {
     canvas.fillSmoothRoundRect(16, 128, 448, 188, 18, C_TILE);
@@ -254,5 +290,5 @@ static void drawSoftware() {
 static void tapSoftware(int x, int y) {
   if (backTapped(x, y)) openView(View::Settings);
   else if (in(x, y, 240, 386, 240, 94)) checkNow = true;
-  else if (in(x, y, 0, 386, 240, 94)) installUpdate();
+  else if (in(x, y, 0, 386, 240, 94)) { installUpdate(); openView(View::Software); }
 }

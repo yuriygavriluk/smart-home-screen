@@ -4,7 +4,7 @@
 #include <esp_wifi.h>
 #include "version.h"
 
-enum class View { Home, Settings, Networks, Keyboard, Phone, Apps, Game, Pairs, Software, Cuts, BrownCard, DriveGame, Alert, City };
+enum class View { Home, Settings, Networks, Keyboard, Phone, Apps, Game, Pairs, Software, Cuts, BrownCard, DriveGame, Alert, City, Groups };
 static View view = View::Home;
 static bool uiDirty = true;
 static uint32_t lastTouchAt = 0;
@@ -13,7 +13,7 @@ static const uint32_t PHONE_TIMEOUT_MS = 300000;
 
 static void openView(View v) { view = v; uiDirty = true; lastTouchAt = millis(); }
 
-// In apps.h, pairs.h, self_update.h, cuts.h, brown_card.h, city_drive.h and alert_page.h.
+// In apps.h, pairs.h, self_update.h, cuts.h, brown_card.h, city_drive.h, alert_page.h and location_page.h.
 static void drawApps();
 static void drawGame();
 static bool drawSlide();
@@ -27,6 +27,9 @@ static void tapSoftware(int x, int y);
 static void drawCuts();
 static void tapCuts(int x, int y);
 static void updateCuts();
+static void openCuts();
+static void drawGroups();
+static void tapGroups(int x, int y);
 static void drawBrownCard();
 static void tapBrownCard(int x, int y);
 static void drawDrive();
@@ -174,12 +177,12 @@ static const int SETTING_Y = 76, SETTING_STEP = 65;
 static void drawSettings() {
   bool on = WiFi.status() == WL_CONNECTED;
   titleBar("Settings");
-  const char *labels[] = {"Wi-Fi network", "Set up Wi-Fi by phone", "Alert city", "Software", "Restart screen"};
+  const char *labels[] = {"Wi-Fi network", "Set up Wi-Fi by phone", "Location", "Software", "Restart screen"};
   for (int i = 0; i < 5; i++) {
     int y = SETTING_Y + i * SETTING_STEP;
     canvas.fillSmoothRoundRect(16, y, 448, 57, 18, C_TILE);
     text(FONT_TEXT, C_TEXT, middle_left, labels[i], 36, y + 28);
-    if (i == 2) text(FONT_TEXT, C_MUTED, middle_right, fitText(String(chosenPlace < 0 ? "auto: " : "") + PLACES[alertPlace()].name, 270), 444, y + 28);
+    if (i == 2) text(FONT_TEXT, C_MUTED, middle_right, fitText(String(chosenPlace < 0 ? "auto: " : "") + PLACES[currentPlace()].name, 270), 444, y + 28);
     if (i == 3) text(FONT_TEXT, updateReady ? C_WARM : C_MUTED, middle_right, updateReady ? "update ready" : APP_VERSION, 444, y + 28);
     if (i == 0) text(FONT_TEXT, on ? C_MUTED : C_WARM, middle_right,
                      fitText(on ? WiFi.SSID() : String("Not connected"), 220), 444, y + 28);
@@ -348,7 +351,7 @@ static void handleTap(int x, int y) {
     case View::Home:
       if (y < 125 && x >= 412) openView(View::Settings);
       else if (y < 125 && x > 320) openView(View::Apps);
-      else if (y >= WIDE_Y) openView(x >= 352 ? View::Alert : View::Cuts);
+      else if (y >= WIDE_Y) { if (x >= 352) openView(View::Alert); else openCuts(); }
       break;
     case View::Settings:
       if (backTapped(x, y)) openView(View::Home);
@@ -392,6 +395,7 @@ static void handleTap(int x, int y) {
     case View::DriveGame: tapDrive(x, y); break;
     case View::Alert: tapAlertPage(x, y); break;
     case View::City: tapCityChoice(x, y); break;
+    case View::Groups: tapGroups(x, y); break;
   }
 }
 
@@ -430,6 +434,7 @@ static void renderSettings() {
     case View::DriveGame: drawDrive(); break;
     case View::Alert:    drawAlertPage(); break;
     case View::City:     drawCityChoice(); break;
+    case View::Groups:   drawGroups(); break;
   }
   canvas.pushSprite(0, 0);
 }

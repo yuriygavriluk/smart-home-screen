@@ -63,6 +63,9 @@ struct Schedule {
   uint32_t fetchedAt = 0;
   PlannedDay planned[2];  // as published: today and tomorrow
   DayCuts week[7];        // the usual week, Monday first
+  String group;           // empty: to be chosen on the screen, out of `groups`
+  String groups;          // "1.1,1.2,..."
+  bool byHand = false;    // Yasno does not know the address: the group can be changed by hand
 };
 static Schedule schedule;
 static String scheduleError, yasnoGroup;
@@ -136,6 +139,7 @@ static DayKind cutsOfDay(const Schedule &s, time_t now, int day, DayCuts &cuts) 
 }
 
 static Outlook outlook(const Schedule &s, time_t now, Grid grid) {
+  if (s.groups.length() && s.group.isEmpty()) return {"Power cuts", "Choose group", "tap here, needed once"};
   static const int DAYS = 3;
   struct Cut { time_t from, to; bool usual, open; } cuts[DAYS * 10];
   DayKind kinds[DAYS];
@@ -184,62 +188,133 @@ static Outlook outlook(const Schedule &s, time_t now, Grid grid) {
               at(next, next->from) + " - " + clockText(next->to), source(next)};
   }
   if (kinds[0] == DayKind::Plan) return {"Power cuts", ended ? "No more today" : "None today", "Yasno plan"};
-  return {"Power cuts", "Not known", "no schedule yet"};
+  return {"Power cuts", "No schedule", "Yasno has not published it"};
 }
 
 // ---------- Requests ----------
-static bool yasnoGet(const String &path, JsonDocument &doc, const JsonDocument &filter) {
+// Returns the HTTP status; 200 only with a complete reply in `doc`.
+static int yasnoGet(const String &path, JsonDocument &doc, const JsonDocument &filter) {
   WiFiClientSecure client;
   client.setCACert(YASNO_ROOT_CA);
   HTTPClient http;
   http.setTimeout(20000);
-  if (!http.begin(client, YASNO_API + path)) { scheduleError = "Yasno unreachable"; return false; }
+  if (!http.begin(client, YASNO_API + path)) return -1;
   int status = http.GET();
   String reply = http.getString();
   http.end();
-  // A reply that was cut off fails here too.
-  bool ok = status == 200 && !deserializeJson(doc, reply, DeserializationOption::Filter(filter));
-  if (!ok) {
-    Serial.printf("Yasno -> HTTP %d, %u bytes\n", status, reply.length());
-    scheduleError = status <= 0 ? "Yasno unreachable" : "Yasno error";
+  if (status == 200 && deserializeJson(doc, reply, DeserializationOption::Filter(filter))) status = -2;  // cut off
+  if (status != 200) Serial.printf("Yasno -> HTTP %d, %u bytes\n", status, reply.length());
+  return status;
+}
+// What went wrong, for the screen. A schedule that is merely not published is no error.
+static String yasnoProblem(int status) {
+  if (status == -2) return "Yasno's reply was cut off";
+  if (status <= 0) return "Yasno unreachable";
+  return (status >= 500 ? "Yasno is down, error " : "Yasno refused, error ") + String(status);
+}
+
+static String urlText(const String &s) {
+  String u;
+  char h[4];
+  for (unsigned char c : s) {
+    if (isalnum(c)) { u += (char)c; continue; }
+    snprintf(h, sizeof h, "%%%02X", c);
+    u += h;
   }
-  return ok;
+  return u;
+}
+
+// The group is kept in the board's memory: Yasno gives its houses new numbers now and
+// then, and then no longer knows the old one.
+static volatile bool groupChosen = false;  // on the screen, by hand
+static String savedGroup() {
+  Preferences p;
+  String g;
+  if (p.begin("yasno", true) && p.isKey("group")) g = p.getString("group");
+  p.end();
+  return g;
+}
+static void saveGroup(const String &g) {
+  if (g == savedGroup()) return;
+  Preferences p;
+  if (!p.begin("yasno", false) || p.putString("group", g) != g.length()) Serial.println("Yasno group not saved");
+  p.end();
+}
+
+// Finds the new number of the house by what is written on it (login "yasno_number").
+static bool findHouse(const String &area, String &house) {
+  const String number = login("yasno_number");
+  if (number.isEmpty()) return false;
+  JsonDocument doc, all;
+  all.set(true);
+  if (yasnoGet("/addresses/v2/houses?" + area + "&query=" + urlText(number), doc, all) != 200) return false;
+  for (JsonObjectConst h : doc.as<JsonArrayConst>()) {
+    if (number != (h["value"] | "") || !h["id"].is<long>()) continue;
+    house = String(h["id"].as<long>());
+    Preferences p;
+    if (p.begin("logins", false)) p.putString("yasno_house", house);
+    p.end();
+    Serial.println("Yasno gave the house a new number");
+    return true;
+  }
+  return false;
+}
+
+// Asks for the group of the address. Returns the HTTP status.
+static int askGroup(const String &area) {
+  const String street = area + "&cityId=" + login("yasno_city") + "&streetId=" + login("yasno_street");
+  String house = login("yasno_house");
+  int status = 404;
+  for (int tries = 0; tries < 2; tries++) {
+    JsonDocument doc, all;
+    all.set(true);
+    status = yasnoGet("/addresses/v2/group?" + street + "&houseId=" + house, doc, all);
+    if (status == 200 && doc["group"].is<int>()) {
+      yasnoGroup = String(doc["group"].as<int>()) + "." + (doc["subgroup"] | 1);
+      saveGroup(yasnoGroup);
+      return 200;
+    }
+    if (status == 200) status = 404;  // the address has no group
+    if (status != 404 || tries || !findHouse(street, house)) break;
+  }
+  return status;
 }
 
 static bool updateSchedule() {
   static uint32_t groupAt = 0, weekAt = 0;
-  static bool haveWeek = false;
+  static bool asked = false, known = false;  // known: Yasno knows the address
+  static String weekOf;  // the group of the usual week
   if (WiFi.status() != WL_CONNECTED) { scheduleError = "Wi-Fi not connected"; return false; }
   const String region = login("yasno_region"), dso = login("yasno_dso");
   if (region.isEmpty() || dso.isEmpty()) { scheduleError = "address not set up"; return false; }
   const String area = "regionId=" + region + "&dsoId=" + dso;
-  if (yasnoGroup.isEmpty() || millis() - groupAt > YASNO_DAILY_MS) {  // Yasno may move a house
-    JsonDocument doc, all;
-    all.set(true);
-    bool ok = yasnoGet("/addresses/v2/group?" + area + "&cityId=" + login("yasno_city") + "&streetId=" + login("yasno_street") +
-                       "&houseId=" + login("yasno_house"), doc, all) && doc["group"].is<int>();
-    if (ok) {
-      String group = String(doc["group"].as<int>()) + "." + (doc["subgroup"] | 1);
-      if (group != yasnoGroup) haveWeek = false;
-      yasnoGroup = group;
-      groupAt = millis();
-    } else if (yasnoGroup.isEmpty()) {
-      if (scheduleError.isEmpty()) scheduleError = "Yasno error";
-      return false;
-    }
+  if (yasnoGroup.isEmpty()) yasnoGroup = savedGroup();
+  if (!asked || millis() - groupAt > YASNO_DAILY_MS) {  // Yasno may move a house to another group
+    int status = askGroup(area);
+    asked = status == 200 || status == 404;
+    known = status == 200;
+    groupAt = millis();
+    if (!asked && yasnoGroup.isEmpty()) { scheduleError = yasnoProblem(status); return false; }
   }
   Schedule s = schedule;
   JsonDocument doc, filter;
-  filter[yasnoGroup] = true;
-  if (!yasnoGet("/regions/" + region + "/dsos/" + dso + "/planned-outages", doc, filter)) return false;
-  if (doc[yasnoGroup]["today"].isNull()) { scheduleError = "Group not found"; return false; }
+  filter["*"]["updatedOn"] = true;  // for the list of groups
+  if (yasnoGroup.length()) filter[yasnoGroup] = true;
+  int status = yasnoGet("/regions/" + region + "/dsos/" + dso + "/planned-outages", doc, filter);
+  if (status != 200) { scheduleError = yasnoProblem(status); return false; }
+  s.byHand = !known;
+  s.group = yasnoGroup;
+  s.groups = "";
+  for (JsonPairConst g : doc.as<JsonObjectConst>()) s.groups += String(g.key().c_str()) + ",";
+  // Without this group in the reply nothing is planned for it: no information, not an error.
   parsePlanned(doc[yasnoGroup], s);
-  if (!haveWeek || millis() - weekAt > YASNO_DAILY_MS) {
+  if (weekOf != yasnoGroup) for (DayCuts &d : s.week) d = DayCuts();
+  if (yasnoGroup.length() && (weekOf != yasnoGroup || millis() - weekAt > YASNO_DAILY_MS)) {
     JsonDocument week, only;
     only["*"]["dsos"]["*"]["groups"][yasnoGroup] = true;
-    if (yasnoGet("/probable-outages?" + area, week, only)) {
+    if (yasnoGet("/probable-outages?" + area, week, only) == 200) {
       parseWeek(week[region]["dsos"][dso]["groups"][yasnoGroup], s);
-      haveWeek = true;
+      weekOf = yasnoGroup;
       weekAt = millis();
     }  // otherwise the published plan still helps
   }
