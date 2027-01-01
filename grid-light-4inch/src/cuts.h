@@ -49,6 +49,7 @@ static void drawCuts() {
   xSemaphoreGive(homeLock);
   time_t now = time(nullptr);
   titleBar("Power cuts");
+  if (s.byHand && s.group.length()) button(330, 12, 134, 46, "Group " + s.group);
   if (!scheduleFresh(s, now > 1700000000)) {
     text(FONT_TITLE, C_MUTED, middle_left, "No data", 24, 110);
     wrappedText(C_MUTED, error.length() ? error : String("asking Yasno..."), 24, 150, 432);
@@ -74,8 +75,64 @@ static void drawCuts() {
   }
 }
 
+static bool groupByHand() {
+  xSemaphoreTake(homeLock, portMAX_DELAY);
+  bool b = home.schedule.valid && home.schedule.byHand;
+  xSemaphoreGive(homeLock);
+  return b;
+}
+// The tile opens the schedule, or the choice of the group while there is none.
+static void openCuts() {
+  xSemaphoreTake(homeLock, portMAX_DELAY);
+  bool none = home.schedule.valid && home.schedule.group.isEmpty() && home.schedule.groups.length();
+  xSemaphoreGive(homeLock);
+  openView(none ? View::Groups : View::Cuts);
+}
+
 static void tapCuts(int x, int y) {
   if (backTapped(x, y)) openView(View::Home);
+  else if (x >= 320 && y < 68 && groupByHand()) openView(View::Groups);
+}
+
+// ---------- Choosing the group, when Yasno does not know the address ----------
+static const int GROUPS_Y = 112, GROUP_STEP = 60, GROUP_COLS = 6;
+
+// Number `i` of the list, in its order; empty after the last.
+static String groupNumber(int i) {
+  xSemaphoreTake(homeLock, portMAX_DELAY);
+  String list = home.schedule.groups;
+  xSemaphoreGive(homeLock);
+  for (int from = 0, to; (to = list.indexOf(',', from)) >= 0; from = to + 1)
+    if (!i--) return list.substring(from, to);
+  return "";
+}
+
+static void drawGroups() {
+  titleBar("Your power group");
+  text(FONT_TEXT, C_MUTED, middle_left, "It is on your bill, or on yasno.ua by address", 24, 86);
+  String now;
+  xSemaphoreTake(homeLock, portMAX_DELAY);
+  now = home.schedule.group;
+  xSemaphoreGive(homeLock);
+  for (int i = 0; i < 6 * GROUP_COLS; i++) {
+    String g = groupNumber(i);
+    if (g.isEmpty()) break;
+    button(16 + i % GROUP_COLS * 75, GROUPS_Y + i / GROUP_COLS * GROUP_STEP, 70, GROUP_STEP - 6, g, g == now ? C_GREEN : C_KEY);
+  }
+}
+
+static void tapGroups(int x, int y) {
+  if (backTapped(x, y)) { openView(View::Home); return; }
+  if (y < GROUPS_Y || x < 16 || x >= 16 + GROUP_COLS * 75) return;
+  String g = groupNumber((y - GROUPS_Y) / GROUP_STEP * GROUP_COLS + (x - 16) / 75);
+  if (g.isEmpty()) return;
+  saveGroup(g);
+  groupChosen = true;
+  xSemaphoreTake(homeLock, portMAX_DELAY);
+  home.schedule = Schedule();  // the old group's
+  home.scheduleError = "";
+  xSemaphoreGive(homeLock);
+  openView(View::Home);
 }
 
 // Runs from loop(): new data, and the mark for the time now.

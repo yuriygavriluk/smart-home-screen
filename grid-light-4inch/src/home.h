@@ -12,6 +12,7 @@ struct HomeState {
   String   scheduleError;
   AlertState alert;
   String   alertError;
+  Weather  weather;
 };
 static HomeState home;
 static SemaphoreHandle_t homeLock = xSemaphoreCreateMutex();
@@ -94,7 +95,9 @@ static void drawAppsButton(int x, int y) {
     canvas.fillSmoothRoundRect(x - 14 + (i % 2) * 16, y - 14 + (i / 2) * 16, 12, 12, 3, C_MUTED);
 }
 
-static void drawHeader(time_t now, bool clockOk) {
+static const int WEATHER_RIGHT = 350;
+
+static void drawHeader(const HomeState &s, time_t now, bool clockOk) {
   char clock[8] = "--:--", day[16] = "", date[16] = "";
   if (clockOk) {
     struct tm t;
@@ -106,6 +109,7 @@ static void drawHeader(time_t now, bool clockOk) {
   text(FONT_CLOCK, C_TEXT, middle_left, clock, 18, 54);
   text(FONT_TEXT, C_TEXT, middle_right, day, 458, 62);
   text(FONT_TEXT, C_MUTED, middle_right, date[0] == '0' ? date + 1 : date, 458, 88);
+  text(FONT_WORD, weatherFresh(s.weather) ? C_TEXT : C_MUTED, middle_right, weatherText(s.weather), WEATHER_RIGHT, 28);
   drawGear(442, 28);
   drawAppsButton(382, 28);
 }
@@ -246,7 +250,7 @@ static void renderHome() {
   time_t now = time(nullptr);
   bool clockOk = now > 1700000000;  // NTP has set the clock
   canvas.fillScreen(C_BG);
-  drawHeader(now, clockOk);
+  drawHeader(s, now, clockOk);
   drawDeye(16, s, now, clockOk);
   drawClimate(248, s);
   drawSchedule(s, now, clockOk);

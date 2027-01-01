@@ -5,7 +5,8 @@
 //                plus a bar with the battery charge left   (Deye Cloud)
 //                and, without grid, about how long it will last
 //   Temperature  room temperature and whether heating is on (Salus RT310i)
-//   Alerts       air raid alerts for one city                 (alerts.in.ua)
+//   Alerts       air raid alerts for the location             (alerts.in.ua)
+//   beside the clock: the temperature outside                 (open-meteo.com)
 // The tiles are drawn in home.h, the thermostat is read in salus.h.
 //
 // Wi-Fi: tap the gear (top right) to pick a network and type its password, or
@@ -316,11 +317,14 @@ static bool updateFromCloud() {
 
 #include "salus.h"
 #include "yasno.h"
+#include "location.h"
 #include "alerts.h"
+#include "weather.h"
 #include "home.h"
 #include "settings.h"
 #include "cuts.h"
 #include "alert_page.h"
+#include "location_page.h"
 #include "apps.h"
 #include "self_update.h"
 static String readLine() {
@@ -337,15 +341,17 @@ static String readLine() {
 // Cloud requests can take many seconds, so they run beside the screen.
 static void networkTask(void *) {
   uint32_t nextDeye = millis(), nextClimate = millis(), nextSchedule = millis();
-  uint32_t nextAlerts = millis(), nextPlace = millis();
+  uint32_t nextAlerts = millis(), nextPlace = millis(), nextWeather = millis();
   uint32_t nextCheck = millis() + (onTrial ? 0 : 20000);
   for (;;) {
     if (wifiBusy) { delay(100); continue; }
-    if (refreshNow) { refreshNow = false; nextDeye = nextClimate = nextSchedule = nextAlerts = nextPlace = millis(); }
-    if (alertsNow) { alertsNow = false; nextAlerts = millis(); }
-    if (chosenPlace < 0 && (int32_t)(millis() - nextPlace) >= 0) {  // before the alerts, which need it
+    if (refreshNow) { refreshNow = false; nextDeye = nextClimate = nextSchedule = nextAlerts = nextPlace = nextWeather = millis(); }
+    if (groupChosen) { groupChosen = false; yasnoGroup = ""; nextSchedule = millis(); }
+    if (placeChanged) { placeChanged = false; nextAlerts = nextWeather = millis(); }
+    if (chosenPlace < 0 && (int32_t)(millis() - nextPlace) >= 0) {  // before what needs it
+      int before = currentPlace();
       nextPlace = millis() + (findPlace() ? PLACE_AGAIN_MS : PLACE_RETRY_MS);
-      nextAlerts = millis();
+      if (currentPlace() != before) nextAlerts = nextWeather = millis();
     }
     if ((int32_t)(millis() - nextAlerts) >= 0) {
       bool ok = updateAlerts();
@@ -356,6 +362,14 @@ static void networkTask(void *) {
       homeChanged = true;
       xSemaphoreGive(homeLock);
       nextAlerts = millis() + alertRetryMs;
+    }
+    if ((int32_t)(millis() - nextWeather) >= 0) {
+      bool ok = updateWeather();
+      xSemaphoreTake(homeLock, portMAX_DELAY);
+      home.weather = weather;
+      homeChanged = true;
+      xSemaphoreGive(homeLock);
+      nextWeather = millis() + (ok ? WEATHER_POLL_MS : WEATHER_RETRY_MS);
     }
     if ((int32_t)(millis() - nextDeye) >= 0) {
       bool ok = updateFromCloud();
@@ -480,6 +494,9 @@ void loop() {
   updateBrownCard();
   updateDrive();
   watchTrial();
+#ifndef SCREEN_TEST
+  autoUpdate();
+#endif
 
   // Keep trying the saved networks in turn, for example while the router restarts.
   if (WiFi.status() == WL_CONNECTED || wifiBusy) {

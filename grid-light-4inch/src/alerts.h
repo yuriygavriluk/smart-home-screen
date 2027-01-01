@@ -1,9 +1,8 @@
-// Air raid alerts from alerts.in.ua for one city. Needs a token (login
+// Air raid alerts from alerts.in.ua for the location (location.h). Needs a token (login
 // "alerts_token"). The service allows 8-10 requests a minute; the board makes two,
 // and most are answered with "nothing changed". It can be late, so it does not
 // replace the official siren.
 #pragma once
-#include "places.h"
 
 // GTS Root R4: the root of api.alerts.in.ua's HTTPS certificate (valid to 2036).
 static const char ALERTS_ROOT_CA[] PROGMEM = R"(
@@ -23,73 +22,6 @@ p/SgguMh1YQdc4acLa/KNJvxn7kjNuK8YAOdgLOaVsjh4rsUecrNIdSUtUlD
 )";
 static const char *ALERTS_URL = "https://api.alerts.in.ua/v1/alerts/active.json";
 static const uint32_t ALERTS_POLL_MS = 30000, ALERTS_REFUSED_MS = 600000, ALERTS_STALE_MS = 180000;
-static const uint32_t PLACE_RETRY_MS = 600000, PLACE_AGAIN_MS = 6 * 3600000UL;
-
-// ---------- Which city ----------
-static const int PLACE_COUNT = sizeof PLACES / sizeof PLACES[0];
-static volatile int chosenPlace = -1;  // picked by hand; -1 = automatic
-static volatile int foundPlace = -1;   // where the internet address seems to be
-static volatile bool alertsNow = false;  // the city was changed: ask again right away
-
-static String lettersOf(const String &s) {
-  String l;
-  for (char c : s) if (isalpha(c)) l += (char)tolower(c);
-  return l;
-}
-// Consonants only: "Zaporizhzhya", "Kiev" and "Odessa" are found too.
-static String soundOf(const String &s) {
-  String k;
-  for (char c : lettersOf(s))
-    if (!strchr("aeiouy", c) && (k.isEmpty() || k[k.length() - 1] != c)) k += c;
-  return k;
-}
-// The place with this name, or -1.
-static int placeNamed(const String &name) {
-  const String letters = lettersOf(name), sound = soundOf(name);
-  if (letters == "dnipropetrovsk") return placeNamed("Dnipro");
-  int similar = -1, count = 0;
-  for (int i = 0; i < PLACE_COUNT; i++) {
-    if (lettersOf(PLACES[i].name) == letters) return i;
-    if (sound.length() && soundOf(PLACES[i].name) == sound) { similar = i; count++; }
-  }
-  return count == 1 ? similar : -1;
-}
-
-static int alertPlace() {
-  static const int home = placeNamed("Dnipro");
-  int chosen = chosenPlace, found = foundPlace;
-  return chosen >= 0 ? chosen : found >= 0 ? found : home;
-}
-
-static void loadPlace() {
-  Preferences p;
-  int uid = 0;
-  if (p.begin("alerts", true)) { uid = p.getInt("city", 0); p.end(); }
-  chosenPlace = -1;
-  for (int i = 0; i < PLACE_COUNT; i++) if (uid && PLACES[i].uid == uid) chosenPlace = i;
-}
-static void savePlace(int place) {
-  Preferences p;
-  if (!p.begin("alerts", false) || !p.putInt("city", place < 0 ? 0 : PLACES[place].uid)) Serial.println("Alert city not saved");
-  p.end();
-}
-
-// Asks where the board's internet address is. Only a guess: it may be the city of
-// the internet provider. False when there was no answer.
-static bool findPlace() {
-  if (WiFi.status() != WL_CONNECTED) return false;
-  HTTPClient http;
-  http.setTimeout(10000);
-  if (!http.begin("http://ip-api.com/json/?fields=status,countryCode,city")) return false;
-  int status = http.GET();
-  JsonDocument doc;
-  bool ok = status == 200 && !deserializeJson(doc, http.getString()) && doc["status"] == "success";
-  http.end();
-  if (!ok) { Serial.printf("Place not found: HTTP %d\n", status); return false; }
-  foundPlace = doc["countryCode"] == "UA" ? placeNamed(doc["city"] | "") : -1;
-  Serial.printf("Place by internet address: %s\n", foundPlace >= 0 ? PLACES[foundPlace].name : "not in the list");
-  return true;
-}
 
 // ---------- Alerts ----------
 enum class Danger : uint8_t { None, Possible, Alert };  // the service's levels: none, yellow, red
@@ -185,7 +117,7 @@ static bool updateAlerts() {
   if (WiFi.status() != WL_CONNECTED) { alertError = "Wi-Fi not connected"; return false; }
   const String token = login("alerts_token");
   if (token.isEmpty()) { alertError = "No alerts.in.ua token on the board"; return false; }
-  const int place = alertPlace();
+  const int place = currentPlace();
   WiFiClientSecure client;
   client.setCACert(ALERTS_ROOT_CA);
   HTTPClient http;

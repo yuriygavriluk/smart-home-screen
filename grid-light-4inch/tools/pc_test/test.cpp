@@ -1,0 +1,199 @@
+// Runs the program on a PC: the checks of screentest.h, and how it behaves when the
+// services fail, which cannot be tried on the board. Started by run.py.
+#include "main.cpp"
+
+static std::string groupReply = "{\"group\":15,\"subgroup\":1}";
+static int groupStatus = 200, plannedStatus = 200, weatherStatus = 200;
+static std::string plannedReply, updateReply, firmware(5000, 'x');
+static const char *NOT_FOUND = "{\"status\":404,\"code\":\"EntryNotFound\"}";
+
+static std::string planned(const char *groups) {
+  std::string s = "{";
+  for (std::string g = groups; g.size(); g = g.size() > 5 ? g.substr(5) : "")
+    s += (s.size() > 1 ? "," : "") + ("\"" + g.substr(0, 4) + "\":{\"today\":{\"slots\":[{\"start\":780,\"end\":1200,\"type\":\"Definite\"}],\"date\":\"2026-12-26T00:00:00+02:00\",\"status\":\"ScheduleApplies\"},\"updatedOn\":\"x\"}");
+  return s + "}";
+}
+static Reply answer(const std::string &url) {
+  auto has = [&](const char *s) { return url.find(s) != std::string::npos; };
+  if (has("/v2/group")) return groupStatus == 200 && !has("houseId=777") && !has("houseId=111") ? Reply{404, NOT_FOUND} : Reply{groupStatus, groupStatus == 200 ? groupReply : NOT_FOUND};
+  if (has("/v2/houses")) return {200, "[{\"id\":776,\"value\":\"12\"},{\"id\":777,\"value\":\"12\xD0\x90\"}]"};
+  if (has("planned-outages")) return {plannedStatus, plannedReply};
+  if (has("probable-outages")) return {200, "{}"};
+  if (has("open-meteo")) return {weatherStatus, "{\"current\":{\"time\":\"x\",\"temperature_2m\":-3.6}}"};
+  if (has("update.json")) return {200, updateReply};
+  if (has("firmware.bin")) return {200, firmware};
+  if (has("ip-api")) return {200, "{\"status\":\"success\",\"countryCode\":\"UA\",\"city\":\"Poltava\"}"};
+  return {};
+}
+static int asked(const char *part) { int n = 0; for (auto &u : pcAsked) n += u.find(part) != std::string::npos; return n; }
+static void shown(const char *name) { canvas.pushSprite(0, 0); dumpCanvas(name); }
+static void publish() { home.schedule = schedule; home.scheduleError = scheduleError; }
+static String tileText() {
+  time_t now = time(nullptr);
+  if (!scheduleFresh(home.schedule, true)) return "No data: " + home.scheduleError;
+  Outlook o = outlook(home.schedule, now, Grid::On);
+  return o.label + " | " + o.value + " | " + o.source;
+}
+static void later(uint32_t ms) { delay(ms); pcAsked.clear(); }
+
+static void yasnoTest() {
+  for (const char *k : {"yasno_region", "yasno_dso", "yasno_city", "yasno_street"}) pcMemory[std::string("logins/") + k] = "1";
+  pcMemory["logins/yasno_house"] = "111";
+  plannedReply = planned("14.1,15.1,15.2");
+  // The server fails at the start: an error, with its number.
+  groupStatus = 503;
+  check("start, Yasno down", String(updateSchedule()) + " " + scheduleError, "0 Yasno is down, error 503");
+  publish();
+  check("tile, Yasno down", tileText(), "No data: Yasno is down, error 503");
+  renderHome(); shown("yasno_down");
+  groupStatus = -1;
+  check("start, no answer", String(updateSchedule()) + " " + scheduleError, "0 Yasno unreachable");
+  groupStatus = 200;
+  check("group found", String(updateSchedule()) + " " + yasnoGroup + " saved " + savedGroup(), "1 15.1 saved 15.1");
+  publish();
+  check("tile, normal", tileText(), "Power cuts | No more today | Yasno plan");
+  check("not by hand", String(groupByHand()), "0");
+  // Later failures keep what is known for an hour.
+  plannedStatus = 500;
+  later(600000);
+  check("later, Yasno down", String(updateSchedule()) + " " + scheduleError, "0 Yasno is down, error 500");
+  publish();
+  check("tile, still the old schedule", tileText(), "Power cuts | No more today | Yasno plan");
+  later(3600000);
+  check("tile, an hour later", tileText(), "No data: Yasno is down, error 500");
+  plannedStatus = 200;
+  // No schedule for the group: no information, and not an error.
+  plannedReply = planned("14.1");
+  check("group without schedule", String(updateSchedule()) + " [" + scheduleError + "]", "1 []");
+  publish();
+  check("tile, no information", tileText(), "Power cuts | No schedule | Yasno has not published it");
+  renderHome(); shown("yasno_no_schedule");
+  plannedReply = "{\"15.1\":{\"tod";
+  check("reply cut off", String(updateSchedule()) + " " + scheduleError, "0 Yasno's reply was cut off");
+  plannedReply = planned("14.1,15.1,15.2");
+  // A day later Yasno has given the houses new numbers.
+  pcMemory["logins/yasno_house"] = "555";
+  later(25 * 3600000);
+  check("renumbered, group kept", String(updateSchedule()) + " " + yasnoGroup + " " + schedule.byHand, "1 15.1 1");
+  publish();
+  drawCuts(); shown("yasno_cuts_by_hand");
+  pcMemory["logins/yasno_number"] = "12\xD0\x90";
+  later(25 * 3600000);
+  check("renumbered, found by its number", String(updateSchedule()) + " " + login("yasno_house") + " " + schedule.byHand, "1 777 0");
+  check("number sent as UTF-8", String(asked("query=12%D0%90")), "1");
+  // What the board has now: an unknown house and no saved group.
+  pcMemory.erase("yasno/group"); pcMemory.erase("logins/yasno_number");
+  pcMemory["logins/yasno_house"] = "555";
+  yasnoGroup = "";
+  plannedReply = planned("10.1,10.2,11.1,11.2,12.1,12.2,13.1,13.2,14.1,14.2,15.1,15.2");
+  later(25 * 3600000);
+  check("group not known", String(updateSchedule()) + " [" + scheduleError + "]", "1 []");
+  publish();
+  check("tile, choose", tileText(), "Power cuts | Choose group | tap here, needed once");
+  openView(View::Home); renderHome(); shown("yasno_choose_tile");
+  handleTap(150, 410);
+  check("the tile opens the choice", String(view == View::Groups), "1");
+  drawGroups(); shown("yasno_choose_page");
+  handleTap(16 + 4 * 75 + 30, GROUPS_Y + GROUP_STEP + 20);  // second row, fifth
+  check("chosen", savedGroup() + " " + groupChosen + (view == View::Home), "15.1 11");
+  if (groupChosen) { groupChosen = false; yasnoGroup = ""; }  // as the network task does
+  check("used", String(updateSchedule()) + " " + yasnoGroup + " " + schedule.planned[0].cuts.count, "1 15.1 1");
+  publish();
+  handleTap(150, 410); bool cuts = view == View::Cuts;
+  handleTap(400, 30);
+  check("schedule, then change the group", String(cuts) + (view == View::Groups), "11");
+  openView(View::Home);
+  canvas.loadFont(FONT_TEXT);
+  bool fits = true;
+  for (const char *t : {"Yasno has not published it", "Yasno is down, error 503", "Yasno refused, error 404", "Yasno's reply was cut off", "tap here, needed once"})
+    fits = fits && canvas.textWidth(t) <= CUTS_TILE_W - 2 * PAD;
+  check("messages fit", String(fits), "1");
+}
+
+static void weatherTest() {
+  chosenPlace = placeNamed("Dnipro");
+  check("no weather yet", weatherText(home.weather), "--\u00b0");
+  check("weather", String(updateWeather()) + " " + weatherText(weather), "1 -4\u00b0");
+  check("where", pcAsked.back().substr(pcAsked.back().find("&lat")).c_str(), "&latitude=48.47&longitude=35.04");
+  weather.degrees = .4f; check("zero", weatherText(weather), "0\u00b0");
+  weather.degrees = -.4f; check("minus zero", weatherText(weather), "0\u00b0");
+  weather.degrees = 2.5f; check("plus", weatherText(weather), "+3\u00b0");
+  chosenPlace = placeNamed("Lviv");
+  check("of another city", weatherText(weather), "--\u00b0");
+  chosenPlace = placeNamed("Dnipro");
+  later(WEATHER_STALE_MS);
+  check("old", weatherText(weather), "--\u00b0");
+  weatherStatus = 503;
+  check("weather service down", String(updateWeather()), "0");
+  weatherStatus = 200;
+  updateWeather();
+  home.weather = weather;
+  home.weather.degrees = -22;
+  renderHome(); shown("weather");
+  int clock = 0;
+  canvas.loadFont(FONT_CLOCK);
+  for (const char *t : {"00:00", "20:44", "08:08", "20:00"}) clock = max(clock, 18 + canvas.textWidth(t));
+  canvas.loadFont(FONT_WORD);
+  int left = WEATHER_RIGHT - canvas.textWidth("-22\u00b0");
+  Serial.printf("clock ends at %d, temperature begins at %d\n", clock, left);
+  check("clock and temperature do not touch", clock + 6 <= left ? "yes" : "no", "yes");
+  foundPlace = -1;
+  check("place found", String(findPlace()) + " " + PLACES[foundPlace].name, "1 Poltava");
+}
+
+// What a tap-free update does. "restart" when the new version was started.
+static String tryUpdate() {
+  try { autoUpdate(); } catch (Restart &) { wifiBusy = false; return "restart"; }
+  return "stays";
+}
+static void offer(const char *version, const char *signature = "good", const char *sum = nullptr) {
+  std::string m = std::string("{\\\"product\\\":\\\"") + PRODUCT + "\\\",\\\"version\\\":\\\"" + version + "\\\",\\\"size\\\":5000,\\\"sha256\\\":\\\"" + (sum ? sum : std::string(64, '0')) + "\\\",\\\"notes\\\":\\\"n\\\"}";
+  updateReply = "{\"manifest\":\"" + m + "\",\"signature\":\"" + signature + "\"}";
+  checkForUpdate();
+}
+static void updateTest() {
+  openView(View::Home);
+  later(3600000);
+  offer(APP_VERSION);
+  check("same version", tryUpdate(), "stays");
+  offer("99.0.0", "bad");
+  check("not signed", tryUpdate() + " " + updateStatus, "stays Not signed by the owner");
+  offer("99.0.0");
+  openView(View::Cuts); later(3600000);
+  check("page open", tryUpdate(), "stays");
+  openView(View::Home); later(5000);
+  check("just touched", tryUpdate(), "stays");
+  later(UNUSED_MS);
+  onTrial = true;
+  check("on trial", tryUpdate(), "stays");
+  onTrial = false;
+  check("installs by itself", tryUpdate() + " " + triesOf("99.0.0"), "restart 1");
+  check("not again at once", tryUpdate(), "stays");
+  later(INSTALL_AGAIN_MS);
+  String more = tryUpdate(); later(INSTALL_AGAIN_MS);
+  more += " " + tryUpdate(); later(INSTALL_AGAIN_MS);
+  check("a version that keeps failing", more + " " + tryUpdate(), "restart restart stays");
+  offer("99.0.1"); later(INSTALL_AGAIN_MS);
+  check("the next version", tryUpdate(), "restart");
+  offer("99.0.2", "good", std::string(64, '1').c_str()); later(INSTALL_AGAIN_MS);
+  check("damaged file", tryUpdate() + " " + updateStatus + " " + (view == View::Home) + wifiBusy + " " + triesOf("99.0.2"), "stays Not installed: File is damaged 10 0");
+  offer("99.0.3"); later(INSTALL_AGAIN_MS);
+  WiFi.on = false;
+  check("no Wi-Fi", tryUpdate(), "stays");
+  WiFi.on = true; later(INSTALL_AGAIN_MS);
+  check("Wi-Fi is back", tryUpdate(), "restart");
+  offer(APP_VERSION);
+  openView(View::Software); drawSoftware(); shown("software");
+  openView(View::Home);
+}
+
+int main(int argc, char **argv) {
+  setvbuf(stdout, nullptr, _IOFBF, 1 << 20);
+  pcWeb = answer;
+  const std::string part = argc > 1 ? argv[1] : "";
+  if (part == "services") { yasnoTest(); weatherTest(); updateTest(); }
+  if (part == "screens") { sampleScreens(); alertsTest(); }
+  if (part == "games") { gameTest(); animalsTest(); brownCardTest(); }
+  if (pcLocks) puts("CHECK FAILED a lock was not given back");
+  puts("FINISHED");
+}
