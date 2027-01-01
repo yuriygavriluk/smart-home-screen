@@ -97,6 +97,33 @@ static void drawAppsButton(int x, int y) {
 
 static const int WEATHER_RIGHT = 350;
 
+static void drawUmbrella(int x, int y) {
+  const uint32_t color = 0x6CB6F5;
+  canvas.fillSmoothCircle(x, y, 13, color);
+  canvas.fillRect(x - 14, y + 1, 29, 14, C_BG);  // keeps the upper half
+  for (int i = -1; i <= 1; i++) canvas.fillSmoothCircle(x + i * 9, y + 2, 4, C_BG);
+  canvas.drawWideLine(x, y - 2, x, y + 11, 1, color);
+  canvas.drawWideLine(x, y + 11, x - 3, y + 13, 1, color);
+  canvas.drawWideLine(x - 3, y + 13, x - 6, y + 11, 1, color);
+}
+
+static void drawSnowflake(int x, int y) {
+  for (int i = 0; i < 6; i++) {
+    float a = i * PI / 3 + PI / 6, c = cosf(a), s = sinf(a);
+    canvas.drawWideLine(x, y, lroundf(x + 12 * c), lroundf(y + 12 * s), 1, C_TEXT);
+    for (float turn : {-.9f, .9f})
+      canvas.drawWideLine(lroundf(x + 7 * c), lroundf(y + 7 * s), lroundf(x + 7 * c + 5 * cosf(a + turn)), lroundf(y + 7 * s + 5 * sinf(a + turn)), 1, C_TEXT);
+  }
+}
+
+// Under the temperature, left of the day: what is coming in the next 6 hours.
+static void drawComing(const Weather &w) {
+  if (!weatherFresh(w)) return;
+  const bool both = w.rain && w.snow;
+  if (w.rain) drawUmbrella(both ? 298 : 311, 60);
+  if (w.snow) drawSnowflake(both ? 323 : 311, 62);
+}
+
 static void drawHeader(const HomeState &s, time_t now, bool clockOk) {
   char clock[8] = "--:--", day[16] = "", date[16] = "";
   if (clockOk) {
@@ -110,6 +137,7 @@ static void drawHeader(const HomeState &s, time_t now, bool clockOk) {
   text(FONT_TEXT, C_TEXT, middle_right, day, 458, 62);
   text(FONT_TEXT, C_MUTED, middle_right, date[0] == '0' ? date + 1 : date, 458, 88);
   text(FONT_WORD, weatherFresh(s.weather) ? C_TEXT : C_MUTED, middle_right, weatherText(s.weather), WEATHER_RIGHT, 28);
+  drawComing(s.weather);
   drawGear(442, 28);
   drawAppsButton(382, 28);
 }

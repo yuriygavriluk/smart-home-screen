@@ -5,6 +5,7 @@
 static std::string groupReply = "{\"group\":15,\"subgroup\":1}";
 static std::string houseId = "111", streetsReply = "[{\"id\":7,\"value\":\"Long Street\"},{\"id\":8,\"value\":\"\xD0\x90 Street\"}]";
 static int groupStatus = 200, plannedStatus = 200, weatherStatus = 200;
+static std::string hourly;
 static std::string plannedReply, updateReply, firmware(5000, 'x');
 static const char *NOT_FOUND = "{\"status\":404,\"code\":\"EntryNotFound\"}";
 
@@ -21,7 +22,7 @@ static Reply answer(const std::string &url) {
   if (has("/v2/group")) return has(("houseId=" + houseId).c_str()) ? Reply{groupStatus, groupReply} : Reply{404, NOT_FOUND};
   if (has("planned-outages")) return {plannedStatus, plannedReply};
   if (has("probable-outages")) return {200, "{}"};
-  if (has("open-meteo")) return {weatherStatus, "{\"current\":{\"time\":\"x\",\"temperature_2m\":-3.6}}"};
+  if (has("open-meteo")) return {weatherStatus, "{\"current\":{\"time\":\"x\",\"temperature_2m\":-3.6}" + hourly + "}"};
   if (has("update.json")) return {200, updateReply};
   if (has("firmware.bin")) return {200, firmware};
   if (has("ip-api")) return {200, "{\"status\":\"success\",\"countryCode\":\"UA\",\"city\":\"Poltava\"}"};
@@ -135,6 +136,24 @@ static void weatherTest() {
   check("no weather yet", weatherText(home.weather), "--\u00b0");
   check("weather", String(updateWeather()) + " " + weatherText(weather), "1 -4\u00b0");
   check("where", pcAsked.back().substr(pcAsked.back().find("&lat")).c_str(), "&latitude=48.47&longitude=35.04");
+  // Eight hours: chance, rain, showers, snow. The first is over.
+  auto coming = [](const char *chance, const char *rain, const char *showers, const char *snow) -> String {
+    hourly = std::string(",\"hourly\":{\"precipitation_probability\":[") + chance + "],\"rain\":[" + rain + "],\"showers\":[" + showers + "],\"snowfall\":[" + snow + "]}";
+    if (!updateWeather()) return String("failed");
+    return String(weather.rain ? "rain" : "") + (weather.snow ? "snow" : "");
+  };
+  const char *none = "0,0,0,0,0,0,0,0", *sure = "90,90,90,90,90,90,90,90", *last = "0,0,0,0,0,0,0,0.1";
+  check("dry", coming(none, none, none, none), "");
+  check("rain in the last hour", coming(sure, last, none, none), "rain");
+  check("showers", coming(sure, none, last, none), "rain");
+  check("snow", coming(sure, none, none, last), "snow");
+  check("both", coming(sure, last, none, "0,0,0.2,0,0,0,0,0"), "rainsnow");
+  check("already over", coming(sure, "2,0,0,0,0,0,0,0", none, none), "");
+  check("unlikely", coming("20,20,20,20,20,20,20,29", last, none, last), "");
+  check("likely enough", coming("0,0,0,0,0,0,0,30", last, none, none), "rain");
+  check("chance not given", coming("null,null,null,null,null,null,null,null", last, none, none), "rain");
+  hourly = "";
+  check("no forecast, still a temperature", String(updateWeather()) + weather.rain + weather.snow, "100");
   weather.degrees = .4f; check("zero", weatherText(weather), "0\u00b0");
   weather.degrees = -.4f; check("minus zero", weatherText(weather), "0\u00b0");
   weather.degrees = 2.5f; check("plus", weatherText(weather), "+3\u00b0");
@@ -150,6 +169,10 @@ static void weatherTest() {
   home.weather = weather;
   home.weather.degrees = -22;
   renderHome(); shown("weather");
+  pcClock = clockTime(30, 0, 0) - pcMillis / 1000;  // Wednesday, 00:00: the least room
+  home.weather.rain = true; renderHome(); shown("weather_rain");
+  home.weather.snow = true; renderHome(); shown("weather_both");
+  home.weather.rain = false; renderHome(); shown("weather_snow");
   int clock = 0;
   canvas.loadFont(FONT_CLOCK);
   for (const char *t : {"00:00", "20:44", "08:08", "20:00"}) clock = max(clock, 18 + canvas.textWidth(t));
@@ -158,6 +181,8 @@ static void weatherTest() {
   Serial.printf("clock ends at %d, temperature begins at %d\n", clock, left);
   check("clock and temperature do not touch", clock + 6 <= left ? "yes" : "no", "yes");
   foundPlace = -1;
+  canvas.loadFont(FONT_TEXT);
+  check("signs beside the clock and the day", clock < 298 - 13 && 323 + 12 < 458 - canvas.textWidth("Wednesday") ? "yes" : "no", "yes");
   check("place found", String(findPlace()) + " " + PLACES[foundPlace].name, "1 Poltava");
 }
 

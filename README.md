@@ -17,7 +17,8 @@ does not work.
 Logins are never part of the program. They are sent to the board once over USB with
 `grid-light-4inch/tools/device_logins.py`, from a `device_logins.json` that git ignores.
 
-The location is used for the alerts and for the temperature outside (open-meteo.com), shown beside the clock. It is
+The location is used for the alerts and for the temperature outside (open-meteo.com), shown beside the clock
+with an umbrella or a snowflake when rain or snow is expected in the next 6 hours. It is
 found from the internet address (ip-api.com), which is only a guess. Choose it by hand in Settings, "Location". Dnipro is
 used when it cannot be found.
 
