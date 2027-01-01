@@ -493,6 +493,7 @@ void loop() {
   updatePairs();
   updateBrownCard();
   updateDrive();
+  updateTwinkly();
   watchTrial();
 #ifndef SCREEN_TEST
   autoUpdate();

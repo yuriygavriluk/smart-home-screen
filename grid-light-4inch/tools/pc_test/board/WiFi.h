@@ -14,7 +14,7 @@ struct WiFiRadio {
   int RSSI(int = 0) { return -55; }
   int channel() { return 1; }
   int encryptionType(int) { return 3; }
-  IPAddress gatewayIP() { return {}; } IPAddress dnsIP() { return {}; } IPAddress localIP() { return {}; }
+  IPAddress gatewayIP() { return {}; } IPAddress dnsIP() { return {}; } IPAddress localIP() { return {}; } IPAddress broadcastIP() { return {}; }
   void begin(const char *, const char *) {} void disconnect() {} void mode(int) {}
   void scanDelete() {} int scanComplete() { return 0; } void scanNetworks(bool) {}
 };

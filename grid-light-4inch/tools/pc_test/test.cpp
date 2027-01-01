@@ -15,7 +15,24 @@ static std::string planned(const char *groups) {
     s += (s.size() > 1 ? "," : "") + ("\"" + g.substr(0, 4) + "\":{\"today\":{\"slots\":[{\"start\":780,\"end\":1200,\"type\":\"Definite\"}],\"date\":\"2026-12-26T00:00:00+02:00\",\"status\":\"ScheduleApplies\"},\"updatedOn\":\"x\"}");
   return s + "}";
 }
+// A lamp at 192.168.0.77, answering as the real one (firmware 2.11).
+static std::string lampIs = "off", lampKey = "k1", lampRefuses, lampHost = "http://192.168.0.77/";
+static bool lampHears = true;
+static Reply lampAnswer(const std::string &url) {
+  const std::string ok = "\"code\":1000}";
+  if (!lampHears || url.find(lampHost)) return {};
+  if (url.find("/login") != std::string::npos) return pcBody.size() == 60 ? Reply{200, "{\"authentication_token\":\"" + lampKey + "\",\"challenge-response\":\"r\"," + ok} : Reply{400};
+  if (pcToken != lampKey) return {401, "Invalid Token"};
+  if (url.find("/verify") != std::string::npos) return {200, pcBody == "{\"challenge-response\":\"r\"}" ? "{" + ok : "{\"code\":1103}"};
+  if (url.find("/led/mode") == std::string::npos) return {404};
+  if (pcBody.empty()) return {200, "{\"mode\":\"" + lampIs + "\",\"detect_mode\":0," + ok};
+  std::string m = pcBody.substr(9, pcBody.size() - 11);
+  if (m == lampRefuses) return {200, "{\"code\":1104}"};
+  lampIs = m;
+  return {200, "{" + ok};
+}
 static Reply answer(const std::string &url) {
+  if (url.find("/xled/") != std::string::npos) return lampAnswer(url);
   auto has = [&](const char *s) { return url.find(s) != std::string::npos; };
   if (has("/v2/streets")) return {groupStatus, streetsReply};
   if (has("/v2/houses")) return {200, has("streetId=8") || has("streetId=9") ? "[{\"id\":776,\"value\":\"12 in 2\"},{\"id\":" + houseId + ",\"value\":\"12 in 1\"}]" : std::string("[]")};
@@ -232,11 +249,57 @@ static void updateTest() {
   openView(View::Home);
 }
 
+static void lampTest() {
+  auto now = [] { return String(lampState.lamp == Lamp::On ? "on" : lampState.lamp == Lamp::Off ? "off" : "?") + " " + lampIs.c_str(); };
+  auto press = [&] { handleTap(240, 222); bool asked = lampWanted != Lamp::Unknown; lampRound(); return String(asked) + " " + now(); };
+  openView(View::Apps); drawApps(); shown("apps");
+  handleTap(16 + APP_STEP + 60, 84 + APP_STEP + 60);
+  check("the app opens", String(view == View::Twinkly), "1");
+  drawTwinkly(); shown("twinkly_looking");
+  handleTap(240, 222);
+  check("no switching before the lamp is known", String(lampWanted == Lamp::Unknown), "1");
+  lampRound();
+  check("no lamp", now() + " " + lampState.error.substring(0, 14), "? off Lamp not found");
+  drawTwinkly(); shown("twinkly_none");
+  pcLamp = std::string("\x4D\x00\xA8\xC0OKTwinkly_123", 17) + '\0';
+  lampRound();
+  check("found", now() + " " + lampState.name + " " + lampSetting("address") + lampState.error, "off off Twinkly_123 192.168.0.77");
+  drawTwinkly(); shown("twinkly_off");
+  handleTap(240, 222); drawTwinkly(); shown("twinkly_turning"); lampRound();
+  check("first time on", now(), "on movie");
+  drawTwinkly(); shown("twinkly_on");
+  check("off", press(), "1 off off");
+  lampIs = "effect"; lampRound();  // switched with the phone
+  check("switched elsewhere", now(), "on effect");
+  check("off again", press(), "1 off off");
+  check("the last show comes back", press(), "1 on effect");
+  press();
+  lampRefuses = "effect";
+  check("a show that is gone", press(), "1 on movie");
+  lampRefuses = "";
+  lampKey = "k2";  // the phone logged in
+  check("login lost", press(), "1 off off");
+  lampHears = false;
+  check("unplugged", press() + " " + (lampWanted == Lamp::Unknown), "1 ? off 1");
+  lampHears = true;
+  lampHost = "http://192.168.0.78/"; pcLamp[0] = 0x4E;
+  lampRound();
+  check("new address", now() + " " + lampSetting("address"), "off off 192.168.0.78");
+  WiFi.on = false; lampRound();
+  check("no Wi-Fi", now() + " " + lampState.error, "? off Wi-Fi not connected");
+  WiFi.on = true; lampRound();
+  handleTap(30, 300);
+  check("a tap beside the button", String(lampWanted == Lamp::Unknown), "1");
+  handleTap(34, 36);
+  check("back", String(view == View::Apps), "1");
+  openView(View::Home);
+}
+
 int main(int argc, char **argv) {
   setvbuf(stdout, nullptr, _IOFBF, 1 << 20);
   pcWeb = answer;
   const std::string part = argc > 1 ? argv[1] : "";
-  if (part == "services") { yasnoTest(); weatherTest(); updateTest(); }
+  if (part == "services") { yasnoTest(); weatherTest(); updateTest(); lampTest(); }
   if (part == "screens") { sampleScreens(); alertsTest(); }
   if (part == "games") { gameTest(); animalsTest(); brownCardTest(); }
   if (pcLocks) puts("CHECK FAILED a lock was not given back");

@@ -12,6 +12,7 @@ Smart home screen for a 4" ESP32-S3 touch panel (Guition ESP32-4848S040C_I), plu
 - Publish a release only when the user asks for it. Boards install it by themselves within about 10 minutes, without a tap: run the PC checks first, and the board checks when it is on USB.
 - Never hand-edit generated files: `src/fonts_ui.h` comes from `tools/make_fonts.py`, `src/places.h` from `tools/make_places.py`.
 - Do not retry a rejected Deye or Salus login in a loop; the account may lock.
+- The Twinkly lamp may be switched only by a tap on the screen; ask before switching it in a test.
 - The clouds are only read. Ask before adding anything that changes the inverter or thermostat.
 
 ## Where things are
@@ -26,7 +27,7 @@ Firmware paths are relative to `grid-light-4inch/`.
 - Changing the air raid alerts: `src/alerts.h` (requests); the tile and its page: `src/alert_page.h`.
 - Changing the location, which alerts and weather share: `src/location.h`; its page in the settings: `src/location_page.h`.
 - Changing the temperature outside: `src/weather.h`.
-- Adding an app or changing the games: `src/apps.h` (list and 2048), `src/pairs.h` (Animals), `src/brown_card.h` (Brown card, English for a child), `src/city_drive.h` (3D driving).
+- Adding an app or changing the games: `src/apps.h` (list and 2048), `src/pairs.h` (Animals), `src/brown_card.h` (Brown card, English for a child), `src/city_drive.h` (3D driving), `src/twinkly.h` (Twinkly lamp).
 - Changing updates over Wi-Fi: `src/self_update.h`; publishing a version: `tools/release.py`.
 - Changing pins or display timing: `src/display.h`.
 - Restoring the factory software: `D:\playground\IOT\backup\original-4848S040-firmware-16MB.bin`, written at `0x0`.

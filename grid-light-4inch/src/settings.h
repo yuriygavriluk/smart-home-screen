@@ -4,7 +4,7 @@
 #include <esp_wifi.h>
 #include "version.h"
 
-enum class View { Home, Settings, Networks, Keyboard, Phone, Apps, Game, Pairs, Software, Cuts, BrownCard, DriveGame, Alert, City, Groups };
+enum class View { Home, Settings, Networks, Keyboard, Phone, Apps, Game, Pairs, Software, Cuts, BrownCard, DriveGame, Alert, City, Groups, Twinkly };
 static View view = View::Home;
 static bool uiDirty = true;
 static uint32_t lastTouchAt = 0;
@@ -13,7 +13,7 @@ static const uint32_t PHONE_TIMEOUT_MS = 300000;
 
 static void openView(View v) { view = v; uiDirty = true; lastTouchAt = millis(); }
 
-// In apps.h, pairs.h, self_update.h, cuts.h, brown_card.h, city_drive.h, alert_page.h and location_page.h.
+// In apps.h, pairs.h, self_update.h, cuts.h, brown_card.h, city_drive.h, alert_page.h, location_page.h and twinkly.h.
 static void drawApps();
 static void drawGame();
 static bool drawSlide();
@@ -29,6 +29,8 @@ static void tapCuts(int x, int y);
 static void updateCuts();
 static void openCuts();
 static void drawGroups();
+static void drawTwinkly();
+static void tapTwinkly(int x, int y);
 static void tapGroups(int x, int y);
 static void drawBrownCard();
 static void tapBrownCard(int x, int y);
@@ -396,6 +398,7 @@ static void handleTap(int x, int y) {
     case View::Alert: tapAlertPage(x, y); break;
     case View::City: tapCityChoice(x, y); break;
     case View::Groups: tapGroups(x, y); break;
+    case View::Twinkly: tapTwinkly(x, y); break;
   }
 }
 
@@ -435,6 +438,7 @@ static void renderSettings() {
     case View::Alert:    drawAlertPage(); break;
     case View::City:     drawCityChoice(); break;
     case View::Groups:   drawGroups(); break;
+    case View::Twinkly:  drawTwinkly(); break;
   }
   canvas.pushSprite(0, 0);
 }
