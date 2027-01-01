@@ -257,6 +257,7 @@ static void touchDown(int x, int y) {
 // The finger is still down: one move per swipe.
 static void touchMove(int x, int y) {
   if (view == View::DriveGame) holdDrive(x);
+  if (view == View::Twinkly) holdLamp(x);
   int dx = x - swipeX, dy = y - swipeY;
   if (!swiping || max(abs(dx), abs(dy)) < 36) return;
   swiping = false;

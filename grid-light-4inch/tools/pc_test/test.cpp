@@ -17,13 +17,22 @@ static std::string planned(const char *groups) {
 }
 // A lamp at 192.168.0.77, answering as the real one (firmware 2.11).
 static std::string lampIs = "off", lampKey = "k1", lampRefuses, lampHost = "http://192.168.0.77/";
-static bool lampHears = true;
+static bool lampHears = true, lampDims = true;
+static int lampBright = 100, lampDimmed = 0;  // and how often it was set
 static Reply lampAnswer(const std::string &url) {
   const std::string ok = "\"code\":1000}";
   if (!lampHears || url.find(lampHost)) return {};
   if (url.find("/login") != std::string::npos) return pcBody.size() == 60 ? Reply{200, "{\"authentication_token\":\"" + lampKey + "\",\"challenge-response\":\"r\"," + ok} : Reply{400};
   if (pcToken != lampKey) return {401, "Invalid Token"};
   if (url.find("/verify") != std::string::npos) return {200, pcBody == "{\"challenge-response\":\"r\"}" ? "{" + ok : "{\"code\":1103}"};
+  if (url.find("/led/out/brightness") != std::string::npos) {
+    if (pcBody.empty()) return {200, "{\"value\":" + std::to_string(lampBright) + ",\"mode\":\"enabled\"," + ok};
+    const std::string start = "{\"mode\":\"enabled\",\"type\":\"A\",\"value\":";
+    if (pcBody.find(start) || !lampDims) return {200, "{\"code\":1104}"};
+    lampBright = atoi(pcBody.c_str() + start.size());
+    lampDimmed++;
+    return {200, "{" + ok};
+  }
   if (url.find("/led/mode") == std::string::npos) return {404};
   if (pcBody.empty()) return {200, "{\"mode\":\"" + lampIs + "\",\"detect_mode\":0," + ok};
   std::string m = pcBody.substr(9, pcBody.size() - 11);
@@ -269,6 +278,25 @@ static void lampTest() {
   check("first time on", now(), "on movie");
   drawTwinkly(); shown("twinkly_on");
   check("off", press(), "1 off off");
+  lampRunning = true;  // no task here: the rounds are run by hand
+  auto lift = [&] { later(200); updateTwinkly(); String asked(brightWanted); lampRound(); return asked + " " + lampState.bright + " " + lampBright; };
+  touchDown(BAR_X + 200, BAR_Y); touchMove(BAR_X + 120, BAR_Y + 60); updateTwinkly();
+  check("nothing is sent while sliding", String(slideTo) + " " + brightWanted, "30 -1");
+  drawTwinkly(); shown("twinkly_slide");
+  check("brightness set", lift() + " " + lampDimmed, "30 30 30 1");
+  check("and not sent again", lift() + " " + lampDimmed, "-1 30 30 1");
+  check("the lamp stays off", now(), "off off");
+  touchDown(5, BAR_Y);
+  check("left end", lift(), "5 5 5");
+  touchDown(475, BAR_Y);
+  check("right end", lift(), "100 100 100");
+  lampDims = false; touchDown(BAR_X + 200, BAR_Y);
+  check("refused", lift() + " " + lampState.error, "50 100 100 Brightness not changed. Try again.");
+  drawTwinkly(); shown("twinkly_refused");
+  lampDims = true; lampBright = 43; lampRound();
+  check("dimmed with the phone", String(lampState.bright), "43");
+  touchDown(240, 300); touchMove(100, BAR_Y);
+  check("a finger from elsewhere does not slide", String(slideTo), "-1");
   lampIs = "effect"; lampRound();  // switched with the phone
   check("switched elsewhere", now(), "on effect");
   check("off again", press(), "1 off off");

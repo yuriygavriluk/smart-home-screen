@@ -1,15 +1,16 @@
-// App: turns a Twinkly light string on and off, over the home's own Wi-Fi. The lamp
-// answers a short broadcast with its address, and needs no password. Only a tap
-// switches it. The requests run in a task of their own while the page is open, so a
+// App: turns a Twinkly light string on and off and sets its brightness, over the home's own Wi-Fi. The lamp
+// answers a short broadcast with its address, and needs no password. Only a
+// touch changes it. The requests run in a task of their own while the page is open, so a
 // tap does not wait for the clouds.
 #pragma once
 #include <WiFiUdp.h>
 
 static const uint32_t LAMP_POLL_MS = 4000;
 enum class Lamp : uint8_t { Unknown, Off, On };
-struct LampState { Lamp lamp = Lamp::Unknown; String name, error; };
+struct LampState { Lamp lamp = Lamp::Unknown; int bright = -1; String name, error; };  // bright in %, -1 = unknown
 static LampState lampState;                 // guarded by homeLock
 static volatile Lamp lampWanted = Lamp::Unknown;  // what a tap asked for
+static volatile int brightWanted = -1;      // what the slider asked for
 static volatile bool lampChecked = false;   // asked at least once since the page opened
 static volatile bool lampRunning = false;
 static String lampAddress, lampToken, lampMode;  // used by the task only
@@ -113,9 +114,16 @@ static bool switchLamp(bool on) {
   return false;
 }
 
-// One round of the task: a switch if one was asked for, otherwise a look at the lamp.
+static int readBright() {
+  JsonDocument doc;
+  if (!lampCall("led/out/brightness", "", doc)) return -1;
+  return doc["mode"] == "disabled" ? 100 : constrain(doc["value"] | -1, -1, 100);  // disabled: not dimmed
+}
+
+// One round of the task: what a touch asked for, and a look at the lamp.
 static void lampRound() {
   const Lamp wanted = lampWanted;
+  const int bright = brightWanted;
   LampState s;
   bool ok = false;
   if (WiFi.status() != WL_CONNECTED || wifiBusy) {
@@ -129,20 +137,29 @@ static void lampRound() {
     if (!ok) s.error = lampAddress.isEmpty() ? "Lamp not found. Is it plugged in, and on the same Wi-Fi as this screen?"
                                             : "The lamp does not answer as expected. Try again.";
   }
-  if (ok) s.lamp = lampMode == "off" ? Lamp::Off : Lamp::On;
+  if (ok) {
+    s.lamp = lampMode == "off" ? Lamp::Off : Lamp::On;
+    JsonDocument doc;
+    if (bright >= 0) lampCall("led/out/brightness", "{\"mode\":\"enabled\",\"type\":\"A\",\"value\":" + String(bright) + "}", doc);
+    s.bright = readBright();
+    if (bright >= 0 && s.bright != bright) s.error = "Brightness not changed. Try again.";
+  }
   s.name = lampSetting("name");
   xSemaphoreTake(homeLock, portMAX_DELAY);
   lampState = s;
   if (lampWanted == wanted) lampWanted = Lamp::Unknown;  // otherwise it was tapped again meanwhile
+  if (brightWanted == bright) brightWanted = -1;
   xSemaphoreGive(homeLock);
   lampChecked = true;
   uiDirty = true;
 }
 
+static bool lampAsked() { return lampWanted != Lamp::Unknown || brightWanted >= 0; }
+
 static void lampTask(void *) {
   uint32_t next = millis();
-  while (view == View::Twinkly || lampWanted != Lamp::Unknown) {
-    if (lampWanted != Lamp::Unknown || (int32_t)(millis() - next) >= 0) {
+  while (view == View::Twinkly || lampAsked()) {
+    if (lampAsked() || (int32_t)(millis() - next) >= 0) {
       lampRound();
       next = millis() + LAMP_POLL_MS;
     }
@@ -153,8 +170,15 @@ static void lampTask(void *) {
 }
 
 // ---------- Page ----------
+static const int LAMP_X = 240, LAMP_Y = 166, LAMP_R = 78;
+static const int BAR_X = 40, BAR_Y = 400, BAR_W = 400;
+static bool onSlider = false;     // the finger went down on the slider
+static int slideTo = -1;         // where it is; sent to the lamp when it is lifted
+static uint32_t slideAt = 0;
+
 static void openTwinkly() {
-  lampChecked = false;
+  lampChecked = onSlider = false;
+  slideTo = -1;
   xSemaphoreTake(homeLock, portMAX_DELAY);
   lampState = LampState();
   xSemaphoreGive(homeLock);
@@ -163,7 +187,11 @@ static void openTwinkly() {
 
 // Runs from loop().
 static void updateTwinkly() {
-  if (view != View::Twinkly || lampRunning) return;
+  if (slideTo >= 0 && millis() - slideAt > 150) {  // the finger was lifted
+    brightWanted = slideTo;
+    slideTo = -1;
+  }
+  if ((view != View::Twinkly && !lampAsked()) || lampRunning) return;
   lampRunning = true;
   if (xTaskCreatePinnedToCore(lampTask, "lamp", 8192, nullptr, 1, nullptr, 0) != pdPASS) lampRunning = false;
 }
@@ -175,13 +203,31 @@ static void drawPowerSign(int x, int y, uint32_t color, uint32_t back) {
   canvas.fillSmoothRoundRect(x - 4, y - 44, 9, 42, 4, color);
 }
 
-static const int LAMP_X = 240, LAMP_Y = 222, LAMP_R = 92;
+// The finger is on the slider. Steps of 5; never 0, which would look like a broken lamp.
+static void holdLamp(int x) {
+  if (!onSlider || view != View::Twinkly) return;
+  const int to = constrain(((x - BAR_X) * 20 + BAR_W / 2) / BAR_W, 1, 20) * 5;
+  lastTouchAt = slideAt = millis();
+  if (to != slideTo) uiDirty = true;
+  slideTo = to;
+}
+
+static void drawBright(int bright, bool on) {
+  const int x = BAR_X + bright * BAR_W / 100;
+  const uint32_t color = on ? C_WARM : C_MUTED;
+  text(FONT_TEXT, C_MUTED, middle_left, "Brightness", BAR_X, BAR_Y - 42);
+  text(FONT_TEXT, C_TEXT, middle_right, String(bright) + "%", BAR_X + BAR_W, BAR_Y - 42);
+  canvas.fillSmoothRoundRect(BAR_X - 6, BAR_Y - 6, BAR_W + 12, 12, 6, C_KEY);
+  canvas.fillSmoothRoundRect(BAR_X - 6, BAR_Y - 6, x - BAR_X + 12, 12, 6, color);
+  canvas.fillSmoothCircle(x, BAR_Y, 18, color);
+}
 
 static void drawTwinkly() {
   xSemaphoreTake(homeLock, portMAX_DELAY);
   LampState s = lampState;
-  xSemaphoreGive(homeLock);
   const Lamp wanted = lampWanted;
+  const int asked = slideTo >= 0 ? slideTo : (int)brightWanted;
+  xSemaphoreGive(homeLock);
   const bool on = s.lamp == Lamp::On, known = s.lamp != Lamp::Unknown;
   titleBar("Twinkly");
   const uint32_t fill = on ? C_WARM : known ? C_KEY : C_TILE, sign = on ? 0x2B1A08 : known ? C_TEXT : C_GREY;
@@ -190,14 +236,19 @@ static void drawTwinkly() {
   String title = wanted == Lamp::On ? "Turning on..." : wanted == Lamp::Off ? "Turning off..."
                : on ? "On" : known ? "Off" : lampChecked ? "No data" : "Looking for the lamp...";
   canvas.loadFont(FONT_TITLE);
-  text(canvas.textWidth(title) < 440 ? FONT_TITLE : FONT_TEXT, known || wanted != Lamp::Unknown ? C_TEXT : C_MUTED, middle_center, title, 240, 354);
-  if (s.error.length() && wanted == Lamp::Unknown) wrappedText(C_MUTED, s.error, 36, 396, 408);
-  else if (known && wanted == Lamp::Unknown) text(FONT_TEXT, C_MUTED, middle_center, on ? "Tap to turn it off" : "Tap to turn it on", 240, 396);
+  text(canvas.textWidth(title) < 440 ? FONT_TITLE : FONT_TEXT, known || wanted != Lamp::Unknown ? C_TEXT : C_MUTED, middle_center, title, 240, 276);
+  if (s.error.length() && wanted == Lamp::Unknown) wrappedText(C_MUTED, s.error, 36, 314, 408);
+  else if (known && wanted == Lamp::Unknown) text(FONT_TEXT, C_MUTED, middle_center, on ? "Tap to turn it off" : "Tap to turn it on", 240, 314);
+  if (s.bright >= 0) drawBright(asked >= 0 ? asked : s.bright, on);
   if (s.name.length()) text(FONT_TEXT, C_MUTED, middle_center, fitText(s.name, 440), 240, 452);
 }
 
 static void tapTwinkly(int x, int y) {
   if (backTapped(x, y)) { openView(View::Apps); return; }
+  xSemaphoreTake(homeLock, portMAX_DELAY);
+  onSlider = lampState.bright >= 0 && abs(y - BAR_Y) < 32;
+  xSemaphoreGive(homeLock);
+  if (onSlider) { holdLamp(x); return; }
   if ((x - LAMP_X) * (x - LAMP_X) + (y - LAMP_Y) * (y - LAMP_Y) > (LAMP_R + 12) * (LAMP_R + 12)) return;
   xSemaphoreTake(homeLock, portMAX_DELAY);
   if (lampState.lamp != Lamp::Unknown && lampWanted == Lamp::Unknown)
