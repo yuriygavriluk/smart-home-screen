@@ -4,7 +4,7 @@
 #include <esp_wifi.h>
 #include "version.h"
 
-enum class View { Home, Settings, Networks, Keyboard, Phone, Apps, Game, Pairs, Software, Cuts, BrownCard, DriveGame, Alert, City, Groups, Twinkly };
+enum class View { Home, Settings, Networks, Keyboard, Phone, Apps, Game, Pairs, Software, Cuts, BrownCard, DriveGame, Alert, City, Groups, Twinkly, Battery };
 static View view = View::Home;
 static bool uiDirty = true;
 static uint32_t lastTouchAt = 0;
@@ -13,7 +13,7 @@ static const uint32_t PHONE_TIMEOUT_MS = 300000;
 
 static void openView(View v) { view = v; uiDirty = true; lastTouchAt = millis(); }
 
-// In apps.h, pairs.h, self_update.h, cuts.h, brown_card.h, city_drive.h, alert_page.h, location_page.h and twinkly.h.
+// In apps.h, pairs.h, self_update.h, cuts.h, brown_card.h, city_drive.h, alert_page.h, location_page.h, twinkly.h and battery.h.
 static void drawApps();
 static void drawGame();
 static bool drawSlide();
@@ -30,6 +30,9 @@ static void updateCuts();
 static void openCuts();
 static void drawGroups();
 static void drawTwinkly();
+static void drawBatteryChart();
+static void tapBattery(int x, int y);
+static void openBattery();
 static void tapTwinkly(int x, int y);
 static void tapGroups(int x, int y);
 static void drawBrownCard();
@@ -354,6 +357,7 @@ static void handleTap(int x, int y) {
       if (y < 125 && x >= 412) openView(View::Settings);
       else if (y < 125 && x > 320) openView(View::Apps);
       else if (y >= WIDE_Y) { if (x >= 352) openView(View::Alert); else openCuts(); }
+      else if (y >= 125 && x < 240) openBattery();
       break;
     case View::Settings:
       if (backTapped(x, y)) openView(View::Home);
@@ -399,6 +403,7 @@ static void handleTap(int x, int y) {
     case View::City: tapCityChoice(x, y); break;
     case View::Groups: tapGroups(x, y); break;
     case View::Twinkly: tapTwinkly(x, y); break;
+    case View::Battery: tapBattery(x, y); break;
   }
 }
 
@@ -439,6 +444,7 @@ static void renderSettings() {
     case View::City:     drawCityChoice(); break;
     case View::Groups:   drawGroups(); break;
     case View::Twinkly:  drawTwinkly(); break;
+    case View::Battery:  drawBatteryChart(); break;
   }
   canvas.pushSprite(0, 0);
 }

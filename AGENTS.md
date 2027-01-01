@@ -23,6 +23,7 @@ Firmware paths are relative to `grid-light-4inch/`.
 - Changing the gear menu, Wi-Fi setup or keyboard: `src/settings.h`.
 - Changing Deye requests, start-up or the network task: `src/main.cpp`.
 - Changing thermostat reading: `src/salus.h`; try it from the PC first with `salus.py`.
+- Changing the battery chart behind the Deye tile: `src/battery.h`.
 - Changing the Yasno outage schedule: `src/yasno.h`; its page with all days: `src/cuts.h`.
 - Changing the air raid alerts: `src/alerts.h` (requests); the tile and its page: `src/alert_page.h`.
 - Changing the location, which alerts and weather share: `src/location.h`; its page in the settings: `src/location_page.h`.

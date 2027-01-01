@@ -258,6 +258,7 @@ static void touchDown(int x, int y) {
 static void touchMove(int x, int y) {
   if (view == View::DriveGame) holdDrive(x);
   if (view == View::Twinkly) holdLamp(x);
+  if (view == View::Battery) holdBattery(x);
   int dx = x - swipeX, dy = y - swipeY;
   if (!swiping || max(abs(dx), abs(dy)) < 36) return;
   swiping = false;

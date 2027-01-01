@@ -40,7 +40,10 @@ static Reply lampAnswer(const std::string &url) {
   lampIs = m;
   return {200, "{" + ok};
 }
+static Reply historyReply;
+static std::string historyBody;
 static Reply answer(const std::string &url) {
+  if (url.find("/device/history") != std::string::npos) { historyBody = pcBody; return historyReply; }
   if (url.find("/xled/") != std::string::npos) return lampAnswer(url);
   auto has = [&](const char *s) { return url.find(s) != std::string::npos; };
   if (has("/v2/streets")) return {groupStatus, streetsReply};
@@ -323,11 +326,70 @@ static void lampTest() {
   openView(View::Home);
 }
 
+static void batteryTest() {
+  const time_t now = clockTime(22, 15, 2);
+  auto reading = [&](time_t from, time_t to, std::function<int(float)> soc, std::function<bool(float)> off) {
+    std::string s;
+    for (time_t t = from; t < to; t += 300) {
+      float h = (t - localTime(t, 0)) / 3600.0f;
+      s += std::string(s.empty() ? "" : ",") + "{\"time\":\"" + std::to_string((long)t) + "\",\"itemList\":[{\"key\":\"soc\",\"value\":\"" + std::to_string(soc(h)) +
+           "\"},{\"key\":\"gridVoltageL1l2\",\"value\":\"" + (off(h) ? "20.00" : "236.50") + "\"}]}";
+    }
+    historyReply = {200, "{\"success\":true,\"dataList\":[" + s + "]}"};
+  };
+  auto soc = [](float h) { return (int)(h < 4 ? 100 - h * 11 : h < 7 ? 56 + (h - 4) * 14.6 : h < 13 ? 100 : 100 - (h - 13) * 12); };
+  auto off = [](float h) { return h < 4 || h >= 13; };
+  openView(View::Home);
+  handleTap(120, 230);
+  check("the Deye tile opens the chart", String(view == View::Battery) + batteryAsked, "11");
+  drawBatteryPage(now); shown("battery_asking");
+  accessToken = inverterSn = ""; lastError = "";
+  check("before the login", String(readBatteryDay(now)) + " " + batteryDay.error, "0 Connecting to Deye...");
+  accessToken = "t"; inverterSn = "1";
+  reading(localTime(now, 0) - 1800, now, soc, off);  // the last half hour of yesterday must not count
+  check("read", String(readBatteryDay(now)) + batteryDay.valid + " " + batteryDay.soc[0] + " " + batteryDay.soc[12 * 14] + " " + batteryDay.soc[12 * 16] + " " + batteryDay.off[0] + batteryDay.off[12 * 8], "11 100 88 -1 10");
+  check("the day asked for", historyBody.substr(historyBody.find("startAt")).substr(0, 42).c_str(), "startAt\":\"2026-12-22\",\"endAt\":\"2026-12-23\"");
+  check("in short", batteryText(batteryDay), "Lowest 56%, highest 100%");
+  drawBatteryPage(now); shown("battery_today");
+  touchDown(PLOT_X + 2 * 16, 200);
+  check("touch reads the value", batteryText(batteryDay), "02:00  78%  -11% per hour");
+  touchMove(PLOT_X + 14 * 16 + 1, 300);
+  check("and follows the finger", batteryText(batteryDay), "14:00  88%  -12% per hour");
+  drawBatteryPage(now); shown("battery_touch");
+  touchMove(PLOT_X + 5 * 16 + 8, 300);
+  check("charging", batteryText(batteryDay), "05:30  77%  +15% per hour");
+  touchMove(PLOT_X + 10 * 16, 300);
+  check("resting", batteryText(batteryDay), "10:00  100%");
+  touchMove(PLOT_X + 13 * 16, 300);
+  check("the grid just went", batteryText(batteryDay), "13:00  100%  -12% per hour");
+  touchMove(PLOT_X + 20 * 16, 300);
+  check("later than now", batteryText(batteryDay), "20:00  no data");
+  historyReply = {500, "{\"success\":false,\"msg\":\"busy\"}"};
+  check("a failed refresh keeps the chart", String(readBatteryDay(now)) + batteryDay.valid, "01");
+  handleTap(50, 436);
+  check("day before", String(batteryBack) + " " + batteryAt + " " + readBatteryDay(now) + batteryDay.valid + " " + batteryDay.error, "1 -1 00 Cloud: busy");
+  drawBatteryPage(now); shown("battery_failed");
+  reading(localTime(now, -1), localTime(now, 0), [](float h) { return h >= 9 && h < 11 ? 100 - (int)((h - 9) * 9) : h >= 11 && h < 12 ? 82 + (int)((h - 11) * 18) : 100; }, [](float h) { return h >= 9 && h < 11; });
+  readBatteryDay(now); drawBatteryPage(now); shown("battery_yesterday");
+  historyReply = {200, "{\"success\":true,\"dataList\":[]}"};
+  for (int i = 0; i < 9; i++) handleTap(50, 436);
+  check("a week back at most", String(batteryBack), "6");
+  readBatteryDay(now);
+  check("empty day", batteryDay.error, "Deye has no battery data for this day.");
+  drawBatteryPage(now); shown("battery_empty");
+  for (int i = 0; i < 9; i++) handleTap(430, 436);
+  check("and today again", String(batteryBack), "0");
+  handleTap(34, 36);
+  check("back to the main page", String(view == View::Home), "1");
+  handleTap(360, 230);
+  check("the temperature tile does nothing", String(view == View::Home), "1");
+}
+
 int main(int argc, char **argv) {
   setvbuf(stdout, nullptr, _IOFBF, 1 << 20);
   pcWeb = answer;
   const std::string part = argc > 1 ? argv[1] : "";
-  if (part == "services") { yasnoTest(); weatherTest(); updateTest(); lampTest(); }
+  if (part == "services") { yasnoTest(); weatherTest(); updateTest(); lampTest(); batteryTest(); }
   if (part == "screens") { sampleScreens(); alertsTest(); }
   if (part == "games") { gameTest(); animalsTest(); brownCardTest(); }
   if (pcLocks) puts("CHECK FAILED a lock was not given back");
