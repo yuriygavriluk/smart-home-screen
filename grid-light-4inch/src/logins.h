@@ -3,10 +3,11 @@
 #pragma once
 #include <Preferences.h>
 
+// A key has at most 15 letters.
 static const char *LOGIN_KEYS[] = {
     "deye_url", "deye_app_id", "deye_secret", "deye_email", "deye_hash",
     "salus_email", "salus_md5", "salus_md5_old",
-    "yasno_region", "yasno_dso", "yasno_city", "yasno_street", "yasno_house", "yasno_number",
+    "yasno_region", "yasno_dso", "yasno_city", "yasno_str_name", "yasno_house_nm",
     "alerts_token"};
 
 // Empty when it has not been set.

@@ -3,6 +3,7 @@
 #include "main.cpp"
 
 static std::string groupReply = "{\"group\":15,\"subgroup\":1}";
+static std::string houseId = "111", streetsReply = "[{\"id\":7,\"value\":\"Long Street\"},{\"id\":8,\"value\":\"\xD0\x90 Street\"}]";
 static int groupStatus = 200, plannedStatus = 200, weatherStatus = 200;
 static std::string plannedReply, updateReply, firmware(5000, 'x');
 static const char *NOT_FOUND = "{\"status\":404,\"code\":\"EntryNotFound\"}";
@@ -15,8 +16,9 @@ static std::string planned(const char *groups) {
 }
 static Reply answer(const std::string &url) {
   auto has = [&](const char *s) { return url.find(s) != std::string::npos; };
-  if (has("/v2/group")) return groupStatus == 200 && !has("houseId=777") && !has("houseId=111") ? Reply{404, NOT_FOUND} : Reply{groupStatus, groupStatus == 200 ? groupReply : NOT_FOUND};
-  if (has("/v2/houses")) return {200, "[{\"id\":776,\"value\":\"12\"},{\"id\":777,\"value\":\"12\xD0\x90\"}]"};
+  if (has("/v2/streets")) return {groupStatus, streetsReply};
+  if (has("/v2/houses")) return {200, has("streetId=8") || has("streetId=9") ? "[{\"id\":776,\"value\":\"12 in 2\"},{\"id\":" + houseId + ",\"value\":\"12 in 1\"}]" : std::string("[]")};
+  if (has("/v2/group")) return has(("houseId=" + houseId).c_str()) ? Reply{groupStatus, groupReply} : Reply{404, NOT_FOUND};
   if (has("planned-outages")) return {plannedStatus, plannedReply};
   if (has("probable-outages")) return {200, "{}"};
   if (has("open-meteo")) return {weatherStatus, "{\"current\":{\"time\":\"x\",\"temperature_2m\":-3.6}}"};
@@ -37,8 +39,9 @@ static String tileText() {
 static void later(uint32_t ms) { delay(ms); pcAsked.clear(); }
 
 static void yasnoTest() {
-  for (const char *k : {"yasno_region", "yasno_dso", "yasno_city", "yasno_street"}) pcMemory[std::string("logins/") + k] = "1";
-  pcMemory["logins/yasno_house"] = "111";
+  for (const char *k : {"yasno_region", "yasno_dso", "yasno_city"}) pcMemory[std::string("logins/") + k] = "1";
+  pcMemory["logins/yasno_str_name"] = "\xD0\x90 Street";
+  pcMemory["logins/yasno_house_nm"] = "12 in 1";
   plannedReply = planned("14.1,15.1,15.2");
   // The server fails at the start: an error, with its number.
   groupStatus = 503;
@@ -71,19 +74,36 @@ static void yasnoTest() {
   plannedReply = "{\"15.1\":{\"tod";
   check("reply cut off", String(updateSchedule()) + " " + scheduleError, "0 Yasno's reply was cut off");
   plannedReply = planned("14.1,15.1,15.2");
-  // A day later Yasno has given the houses new numbers.
-  pcMemory["logins/yasno_house"] = "555";
+  // A day later Yasno has given streets and houses new numbers; 8 is now another street.
+  streetsReply = "[{\"id\":8,\"value\":\"Long Street\"},{\"id\":9,\"value\":\"\xD0\x90 Street\"}]";
+  houseId = "222";
   later(25 * 3600000);
-  check("renumbered, group kept", String(updateSchedule()) + " " + yasnoGroup + " " + schedule.byHand, "1 15.1 1");
+  check("renumbered, found by name", String(updateSchedule()) + " " + yasnoGroup + " " + schedule.byHand, "1 15.1 0");
+  check("asked with the new numbers", String(asked("streetId=9&houseId=222")) + asked("query=%D0%90%20Street") + asked("query=12%20in%201"), "111");
+  groupReply = "{\"group\":14,\"subgroup\":1}";
+  later(25 * 3600000);
+  check("moved to another group", String(updateSchedule()) + " " + yasnoGroup + " " + savedGroup(), "1 14.1 14.1");
+  groupReply = "{\"group\":15,\"subgroup\":1}";
+  streetsReply = "[]";
+  later(25 * 3600000);
+  check("street renamed, group kept", String(updateSchedule()) + " " + yasnoGroup + " " + schedule.byHand, "1 14.1 1");
   publish();
   drawCuts(); shown("yasno_cuts_by_hand");
-  pcMemory["logins/yasno_number"] = "12\xD0\x90";
+  // What the board has now: no names, no saved group, and old numbers that must not be used.
+  pcMemory.erase("yasno/group"); pcMemory.erase("logins/yasno_str_name"); pcMemory.erase("logins/yasno_house_nm");
+  pcMemory["logins/yasno_street"] = "8"; pcMemory["logins/yasno_house"] = "222";
+  pcMemory["logins/yasno_region"] = "3"; pcMemory["logins/yasno_dso"] = "301";
+  yasnoGroup = "";
   later(25 * 3600000);
-  check("renumbered, found by its number", String(updateSchedule()) + " " + login("yasno_house") + " " + schedule.byHand, "1 777 0");
-  check("number sent as UTF-8", String(asked("query=12%D0%90")), "1");
-  // What the board has now: an unknown house and no saved group.
-  pcMemory.erase("yasno/group"); pcMemory.erase("logins/yasno_number");
-  pcMemory["logins/yasno_house"] = "555";
+  check("Dnipro without address", String(updateSchedule()) + " " + yasnoGroup + " " + schedule.byHand + " asked " + asked("/addresses/"), "1 15.1 1 asked 0");
+  publish();
+  check("Dnipro tile", tileText().substring(0, 10), "Power cuts");
+  saveGroup("14.1"); yasnoGroup = "";  // chosen on the screen before the update
+  later(25 * 3600000);
+  check("a chosen group stays", String(updateSchedule()) + " " + yasnoGroup, "1 14.1");
+  // Elsewhere, without address and group.
+  pcMemory.erase("yasno/group");
+  pcMemory["logins/yasno_region"] = pcMemory["logins/yasno_dso"] = "1";
   yasnoGroup = "";
   plannedReply = planned("10.1,10.2,11.1,11.2,12.1,12.2,13.1,13.2,14.1,14.2,15.1,15.2");
   later(25 * 3600000);
