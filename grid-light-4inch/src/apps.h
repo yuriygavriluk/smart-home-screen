@@ -195,6 +195,7 @@ static void drawGame() {
 #include "pairs.h"
 #include "brown_card.h"
 #include "city_drive.h"
+#include "twinkly.h"
 
 // ---------- List of apps ----------
 static void icon2048(int x, int y) {
@@ -207,7 +208,8 @@ static void iconAnimals(int x, int y) { drawAnimal(0, x, y + 4, 32); }
 
 struct App { const char *name; void (*icon)(int x, int y); void (*open)(); };
 static const App APPS[] = {{"2048", icon2048, openGame}, {"Animals", iconAnimals, openPairs},
-                           {"Brown card", iconBrownCard, openBrownCard}, {"City Drive", iconDrive, openDrive}};
+                           {"Brown card", iconBrownCard, openBrownCard}, {"City Drive", iconDrive, openDrive},
+                           {"Twinkly", iconTwinkly, openTwinkly}};
 static const int APP_COUNT = sizeof APPS / sizeof APPS[0], APP_W = 138, APP_STEP = 155;
 
 static void drawApps() {

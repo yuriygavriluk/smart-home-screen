@@ -8,6 +8,7 @@ Software for a 4" touch panel (Guition ESP32-4848S040C_I, ESP32-S3) that shows:
 - air raid alerts for a city of Ukraine (alerts.in.ua, needs a free token); a tap shows what the threat is and what is
   happening elsewhere in the region. It can be late: follow the official siren too
 - three small games: 2048, Animals, and Brown card, which teaches English sentences with "have"
+- turning a Twinkly light string on and off, over the home's own Wi-Fi
 - City Drive: a tiny 3D city with cars and police
 
 It installs new versions over Wi-Fi from the releases of this repository, by itself, about 10 minutes after they appear. The board accepts
