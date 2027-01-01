@@ -60,7 +60,7 @@ Firmware paths are relative to `grid-light-4inch/`.
 - `verifyRollbackLater` must stay `extern "C"`. Without it a crashing update is never undone; test with a version ending in `.99`, which crashes in the `screentest` build.
 - GPIO 0 (BOOT) is a display data line and GPIO 19/20 are touch and display. Do not use them as a button or for USB.
 - In replies of alerts.in.ua a city has two numbers (its community, and that plus 5000), and `location_oblast_uid` is not the region's number. Match with `covers` in `src/alerts.h`.
-- Yasno gives its houses new numbers now and then; the old one then returns 404. The board keeps its group, and finds the house again by `yasno_number`. Do not show that 404 as an error.
+- Yasno gives streets and houses new numbers now and then, and an old number may then mean another street. Look the address up by name each time; never store those numbers. An address it does not know is not an error.
 - Ask alerts.in.ua at most 8 times a minute from one network; more can block the token.
 - Cloud replies can arrive cut off. Check they are complete before treating data as missing.
 - Serial reads above 460800 baud can drop bytes. Read large flash areas in 1 MB pieces with retries.

@@ -1,8 +1,10 @@
-// Outage schedule from Yasno's public service (no login). The address is set in
-// the logins as Yasno's numbers, found with these requests:
+// Outage schedule from Yasno's public service (no login). The address is set in the
+// logins: region, company and city as Yasno's numbers, found with
 //   .../addresses/v2/cities?regionId=3&dsoId=301&query=NAME
+// and the names of the street and the house exactly as Yasno writes them, from
 //   .../addresses/v2/streets?regionId=3&dsoId=301&cityId=..&query=NAME
 //   .../addresses/v2/houses?regionId=3&dsoId=301&cityId=..&streetId=..&query=NUMBER
+// A house can have two power inputs with different groups; compare with real cuts.
 // Two sources: the published plan for today and tomorrow, and a usual week. A
 // day the usual week leaves empty means "not known": such days had power cuts.
 #pragma once
@@ -44,6 +46,8 @@ vouXsXgxT7PntgMTzlSdriVZzH81Xwj3QEUxeCp6
 static const char *YASNO_API = "https://app.yasno.ua/api/blackout-service/public/shutdowns";
 static const uint32_t YASNO_POLL_MS = 300000, YASNO_RETRY_MS = 60000, YASNO_DAILY_MS = 6 * 3600000UL;
 static const uint32_t YASNO_STALE_MS = 3600000;
+// For a board in Dnipro that has neither its address nor a group yet. Can be changed on the screen.
+static const char *DNIPRO_GROUP = "15.1";
 
 // ---------- Schedule ----------
 // Power cuts of one day, in minutes from midnight. Neighbours are joined.
@@ -241,43 +245,40 @@ static void saveGroup(const String &g) {
   p.end();
 }
 
-// Finds the new number of the house by what is written on it (login "yasno_number").
-static bool findHouse(const String &area, String &house) {
-  const String number = login("yasno_number");
-  if (number.isEmpty()) return false;
+// The number Yasno has now for a name, exactly as Yasno writes it. Returns the HTTP
+// status, 404 when it is not in the list.
+static int yasnoId(const String &list, const String &name, String &id) {
   JsonDocument doc, all;
   all.set(true);
-  if (yasnoGet("/addresses/v2/houses?" + area + "&query=" + urlText(number), doc, all) != 200) return false;
-  for (JsonObjectConst h : doc.as<JsonArrayConst>()) {
-    if (number != (h["value"] | "") || !h["id"].is<long>()) continue;
-    house = String(h["id"].as<long>());
-    Preferences p;
-    if (p.begin("logins", false)) p.putString("yasno_house", house);
-    p.end();
-    Serial.println("Yasno gave the house a new number");
-    return true;
+  int status = yasnoGet("/addresses/v2/" + list + "&query=" + urlText(name), doc, all);
+  if (status != 200) return status;
+  for (JsonObjectConst o : doc.as<JsonArrayConst>()) {
+    if (name != (o["value"] | "") || !o["id"].is<long>()) continue;
+    id = String(o["id"].as<long>());
+    return 200;
   }
-  return false;
+  return 404;
 }
 
-// Asks for the group of the address. Returns the HTTP status.
+// Asks for the group of the address. It is looked up by name each time: Yasno numbers
+// streets and houses anew now and then, and an old number may then mean another street.
+// Returns the HTTP status; 404 when Yasno does not know the address, or it is not set.
 static int askGroup(const String &area) {
-  const String street = area + "&cityId=" + login("yasno_city") + "&streetId=" + login("yasno_street");
-  String house = login("yasno_house");
-  int status = 404;
-  for (int tries = 0; tries < 2; tries++) {
-    JsonDocument doc, all;
-    all.set(true);
-    status = yasnoGet("/addresses/v2/group?" + street + "&houseId=" + house, doc, all);
-    if (status == 200 && doc["group"].is<int>()) {
-      yasnoGroup = String(doc["group"].as<int>()) + "." + (doc["subgroup"] | 1);
-      saveGroup(yasnoGroup);
-      return 200;
-    }
-    if (status == 200) status = 404;  // the address has no group
-    if (status != 404 || tries || !findHouse(street, house)) break;
-  }
-  return status;
+  const String street = login("yasno_str_name"), house = login("yasno_house_nm");
+  if (street.isEmpty() || house.isEmpty()) return 404;
+  const String city = area + "&cityId=" + login("yasno_city");
+  String streetId, houseId;
+  int status = yasnoId("streets?" + city, street, streetId);
+  if (status == 200) status = yasnoId("houses?" + city + "&streetId=" + streetId, house, houseId);
+  if (status != 200) return status;
+  JsonDocument doc, all;
+  all.set(true);
+  status = yasnoGet("/addresses/v2/group?" + city + "&streetId=" + streetId + "&houseId=" + houseId, doc, all);
+  if (status != 200) return status;
+  if (!doc["group"].is<int>()) return 404;  // the address has no group
+  yasnoGroup = String(doc["group"].as<int>()) + "." + (doc["subgroup"] | 1);
+  saveGroup(yasnoGroup);
+  return 200;
 }
 
 static bool updateSchedule() {
@@ -295,6 +296,7 @@ static bool updateSchedule() {
     known = status == 200;
     groupAt = millis();
     if (!asked && yasnoGroup.isEmpty()) { scheduleError = yasnoProblem(status); return false; }
+    if (yasnoGroup.isEmpty() && region == "3" && dso == "301") yasnoGroup = DNIPRO_GROUP;
   }
   Schedule s = schedule;
   JsonDocument doc, filter;
