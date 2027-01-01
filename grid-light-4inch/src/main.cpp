@@ -323,6 +323,7 @@ static bool updateFromCloud() {
 #include "home.h"
 #include "settings.h"
 #include "cuts.h"
+#include "battery.h"
 #include "alert_page.h"
 #include "location_page.h"
 #include "apps.h"
@@ -341,11 +342,15 @@ static String readLine() {
 // Cloud requests can take many seconds, so they run beside the screen.
 static void networkTask(void *) {
   uint32_t nextDeye = millis(), nextClimate = millis(), nextSchedule = millis();
-  uint32_t nextAlerts = millis(), nextPlace = millis(), nextWeather = millis();
+  uint32_t nextAlerts = millis(), nextPlace = millis(), nextWeather = millis(), nextBattery = millis();
   uint32_t nextCheck = millis() + (onTrial ? 0 : 20000);
   for (;;) {
     if (wifiBusy) { delay(100); continue; }
     if (refreshNow) { refreshNow = false; nextDeye = nextClimate = nextSchedule = nextAlerts = nextPlace = nextWeather = millis(); }
+    if (view == View::Battery && (batteryAsked || (int32_t)(millis() - nextBattery) >= 0)) {  // first: somebody waits for it
+      batteryAsked = false;
+      nextBattery = millis() + (readBatteryDay(time(nullptr)) ? BATTERY_POLL_MS : RETRY_MS);
+    }
     if (groupChosen) { groupChosen = false; yasnoGroup = ""; nextSchedule = millis(); }
     if (placeChanged) { placeChanged = false; nextAlerts = nextWeather = millis(); }
     if (chosenPlace < 0 && (int32_t)(millis() - nextPlace) >= 0) {  // before what needs it
