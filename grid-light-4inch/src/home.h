@@ -223,9 +223,13 @@ static void drawDeye(int x, const HomeState &s, time_t now, bool clockOk) {
   if (r.soc >= 0) drawBattery(x, r.soc);
 }
 
+static bool climateFresh(const Climate &c) {
+  return c.valid && c.online && millis() - c.fetchedAt < STALE_AFTER_S * 1000UL;
+}
+
 static void drawClimate(int x, const HomeState &s) {
   const Climate &c = s.climate;
-  bool fresh = c.valid && c.online && millis() - c.fetchedAt < STALE_AFTER_S * 1000UL;
+  bool fresh = climateFresh(c);
   int left = x + PAD, w = TILE_W - 2 * PAD;
   canvas.fillSmoothRoundRect(x, TILE_Y, TILE_W, TILE_H, 24, C_TILE);
   text(FONT_TEXT, C_MUTED, middle_left, "Temperature", left, TILE_Y + 28);

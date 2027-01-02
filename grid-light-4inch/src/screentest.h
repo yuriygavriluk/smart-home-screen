@@ -237,7 +237,6 @@ static void checkCutsPage() {
   handleTap(240, 410); bool opened = view == View::Cuts;
   handleTap(240, 300); bool stayed = view == View::Cuts;
   handleTap(34, 36);   bool closed = view == View::Home;
-  handleTap(360, 230);
   check("page opens and closes", String(opened) + stayed + closed + (view == View::Home), "1111");
 }
 

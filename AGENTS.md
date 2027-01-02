@@ -13,7 +13,7 @@ Smart home screen for a 4" ESP32-S3 touch panel (Guition ESP32-4848S040C_I), plu
 - Never hand-edit generated files: `src/fonts_ui.h` comes from `tools/make_fonts.py`, `src/places.h` from `tools/make_places.py`.
 - Do not retry a rejected Deye or Salus login in a loop; the account may lock.
 - The Twinkly lamp may be switched only by a tap on the screen; ask before switching it in a test.
-- The clouds are only read. Ask before adding anything that changes the inverter or thermostat.
+- The clouds are only read, with one exception: a tap may set the thermostat's temporary temperature (`src/climate_page.h`). Never write its schedule. Ask before adding anything else that changes the inverter or thermostat, and before changing the real one in a test.
 
 ## Where things are
 
@@ -22,6 +22,7 @@ Firmware paths are relative to `grid-light-4inch/`.
 - Changing the main screen or its tiles: `src/home.h`.
 - Changing the gear menu, Wi-Fi setup or keyboard: `src/settings.h`.
 - Changing Deye requests, start-up or the network task: `src/main.cpp`.
+- Changing the thermostat page (schedule, temperature for now): `src/climate_page.h`.
 - Changing thermostat reading: `src/salus.h`; try it from the PC first with `salus.py`.
 - Changing the battery chart behind the Deye tile: `src/battery.h`.
 - Changing the Yasno outage schedule: `src/yasno.h`; its page with all days: `src/cuts.h`.
@@ -63,6 +64,7 @@ Firmware paths are relative to `grid-light-4inch/`.
 - GPIO 0 (BOOT) is a display data line and GPIO 19/20 are touch and display. Do not use them as a button or for USB.
 - In replies of alerts.in.ua a city has two numbers (its community, and that plus 5000), and `location_oblast_uid` is not the region's number. Match with `covers` in `src/alerts.h`.
 - Yasno gives streets and houses new numbers now and then, and an old number may then mean another street. Look the address up by name each time; never store those numbers. An address it does not know is not an error.
+- The thermostat keeps a temporary temperature until somebody ends it. `endHold` does so when the next step of the schedule starts; do not remove it.
 - Ask alerts.in.ua at most 8 times a minute from one network; more can block the token.
 - Cloud replies can arrive cut off. Check they are complete before treating data as missing.
 - Serial reads above 460800 baud can drop bytes. Read large flash areas in 1 MB pieces with retries.

@@ -40,9 +40,34 @@ static Reply lampAnswer(const std::string &url) {
   lampIs = m;
   return {200, "{" + ok};
 }
+// A thermostat in the Salus cloud.
+static std::map<std::string, std::string> salusHas;
+static std::string salusSent;      // the last change asked for
+static int salusSets = 0;
+static bool salusTakes = true, salusComplains = false;
+static Reply salusAnswer(const std::string &url) {
+  auto has = [&](const char *s) { return url.find(s) != std::string::npos; };
+  if (has("/sessions")) return {200, "{\"securityToken\":\"t\",\"userId\":1}"};
+  if (has("getDeviceList")) return {200, "<r><devList><devId>7</devId></devList></r>"};
+  if (has("setMultiDeviceAttributes2")) {
+    salusSets++;
+    salusSent = pcBody.substr(0, pcBody.find("&secToken"));
+    for (int i = 1; salusTakes; i++) {
+      auto part = [&](const std::string &key) { size_t at = salusSent.find("&" + key + std::to_string(i) + "="); if (at == std::string::npos) return std::string(); at += key.size() + 3; return salusSent.substr(at, salusSent.find('&', at) - at); };
+      if (part("name").empty()) break;
+      salusHas[part("name")] = part("value");
+    }
+    if (salusComplains) return {500, "<r><errorCode>1</errorCode></r>"};
+    return {200, "<r><retCode>0</retCode></r>"};
+  }
+  std::string s;
+  for (auto &a : salusHas) s += "<attrList><name>" + a.first + "</name><value>" + a.second + "</value></attrList>";
+  return {200, "<r>" + s + "</r>"};
+}
 static Reply historyReply;
 static std::string historyBody;
 static Reply answer(const std::string &url) {
+  if (url.find("arrayent") != std::string::npos) return salusAnswer(url);
   if (url.find("/device/history") != std::string::npos) { historyBody = pcBody; return historyReply; }
   if (url.find("/xled/") != std::string::npos) return lampAnswer(url);
   auto has = [&](const char *s) { return url.find(s) != std::string::npos; };
@@ -381,15 +406,93 @@ static void batteryTest() {
   check("and today again", String(batteryBack), "0");
   handleTap(34, 36);
   check("back to the main page", String(view == View::Home), "1");
+}
+
+static void climateTest() {
+  const time_t now = clockTime(22, 15);
+  pcMemory["logins/salus_email"] = "a"; pcMemory["logins/salus_md5"] = "b";
+  // 05:30 24.5, 09:00 23, 12:30 23, 18:00 23, 20:00 24, 23:00 21.5; Wednesday has two steps.
+  for (char d : std::string("0123456")) salusHas[std::string("A0") + d] = "5NH590G0&lt;NG0B0G0D0H0G0E5";
+  salusHas["A02"] = "000000000000000060F0F0E5";
+  for (auto &a : std::map<std::string, std::string>{{"A84", "2230"}, {"A85", "2300"}, {"A87", "0"}, {"A88", "0"}, {"A89", "0"}, {"A92", "0"}, {"S10", "0"}, {"online", "1"}}) salusHas[a.first] = a.second;
+  const auto weekBefore = salusHas;
+  auto read = [&](time_t at) { bool ok = updateClimate(); endHold(at); home.climate = climate; return ok; };
+  auto line = [&](time_t at) { return climateLine(home.climate, at, tempNote); };
+  auto send = [&](time_t at) { later(2100); updateClimatePage(); int w = tempWanted; if (w) { tempNote = setClimate(w, at); tempWanted = 0; home.climate = climate; } return String(w); };
+  auto state = [&] { return String(salusHas["A85"].c_str()) + " " + salusHas["A88"].c_str(); };
+  openView(View::Home);
+  home.climate = Climate(); home.climateError = "";
   handleTap(360, 230);
-  check("the temperature tile does nothing", String(view == View::Home), "1");
+  check("the temperature tile opens its page", String(view == View::Climate), "1");
+  drawClimatePage(now); shown("climate_asking");
+  check("read", String(read(now)) + " " + climate.week[1].count + " " + climate.week[2].count, "1 6 2");
+  check("first step", cutTime(climate.week[0].step[0].at, true) + " " + degreesText(climate.week[0].step[0].temp), "05:30 24.5\u00b0");
+  check("Wednesday", cutTime(climate.week[2].step[1].at, true) + " " + degreesText(climate.week[2].step[1].temp), "22:00 21.5\u00b0");
+  check("damaged schedule", String(parseClimateDay("5NH590G0").count) + parseClimateDay("90G05NH5000000000000000").count + parseClimateDay("zzzzzzzzzzzzzzzzzzzzzzzz").count, "000");
+  check("on schedule", line(now), "Schedule: 23.0\u00b0 from 18:00");
+  check("the next step is tomorrow", line(clockTime(22, 23, 30)), "Schedule: 22.0\u00b0 from tomorrow 06:00");
+  drawClimatePage(now); shown("climate_schedule");
+  tapClimatePage(410, 150, now); tapClimatePage(410, 150, now); tapClimatePage(410, 150, now); tapClimatePage(60, 150, now);
+  updateClimatePage();
+  check("nothing is sent while choosing", String(tempDraft) + " " + tempWanted + " " + salusSets, "2400 0 0");
+  drawClimatePage(now); shown("climate_choosing");
+  check("sent", send(now) + " " + tempNote + state() + " " + salusSets, "2400 2400 1 1");
+  check("only the temperature and the hold", salusSent.c_str(), "devId=7&name1=A85&value1=2400&name2=A88&value2=1");
+  check("until the next step", line(now), "Only until 18:00, then the schedule");
+  drawClimatePage(now); shown("climate_hold");
+  read(clockTime(22, 17, 59));
+  check("it stays until then", state() + " " + salusSets, "2400 1 1");
+  salusTakes = false; read(clockTime(22, 18, 0));
+  check("the cloud did not end it", state() + " " + (holdUntil() == clockTime(22, 18)), "2400 1 1");
+  check("and the page says so", line(clockTime(22, 18, 0)), "Going back to the schedule...");
+  salusTakes = true; read(clockTime(22, 18, 1));
+  check("so it is asked again", state() + " " + (long)holdUntil() + " " + salusSent.c_str(), "2400 0 0 devId=7&name1=A88&value1=0");
+  int sets = salusSets; read(clockTime(22, 18, 2));
+  check("and then left alone", String(salusSets - sets), "0");
+  salusHas["A88"] = "1"; read(clockTime(22, 20, 5));
+  check("a hold set with the phone is left alone", state() + " " + line(now), "2400 1 Set with the phone, not by the schedule");
+  tapClimatePage(240, 255, now);
+  check("back to schedule", send(now) + " " + tempNote + state(), "-1 2400 0");
+  salusHas["A85"] = "2300"; read(now);
+  salusTakes = false; tapClimatePage(410, 150, now); send(now);
+  check("not taken", tempNote + " " + state(), "The thermostat did not take it. Try again. 2300 0");
+  drawClimatePage(now); shown("climate_refused");
+  salusTakes = true; salusComplains = true; tapClimatePage(410, 150, now); send(now);
+  check("taken in spite of an error", tempNote + state(), "2350 1");
+  salusComplains = false;
+  salusHas["A92"] = "1"; salusHas["A88"] = "0"; read(now); tapClimatePage(60, 150, now); send(now);
+  check("manual mode", tempNote + state() + " " + salusSent.c_str(), "2300 0 devId=7&name1=A85&value1=2300");
+  check("manual line", line(now), "Manual mode: stays until you change it");
+  salusHas["A92"] = "0";
+  sets = salusSets;
+  for (const char *k : {"A89", "S10"}) {
+    salusHas[k] = "1"; read(now);
+    tapClimatePage(410, 150, now);
+    check(k, line(now) + " " + send(now), k[0] == 'A' ? "The thermostat is switched off 0" : "Holiday mode is on 0");
+    salusHas[k] = "0";
+  }
+  salusHas["online"] = "0"; read(now); tapClimatePage(410, 150, now);
+  check("offline", line(now) + " " + send(now) + " " + (salusSets - sets), "No fresh data 0 0");
+  salusHas["online"] = "1"; read(now);
+  salusHas["A85"] = "3500"; read(now); tapClimatePage(410, 150, now);
+  check("no more than the thermostat allows", String(tempDraft), "3500");
+  tempDraft = 0;
+  bool same = true;
+  for (auto &a : weekBefore) if (a.first < "A07") same = same && salusHas[a.first] == a.second;
+  check("the schedule was never written", String(same), "1");
+  salusHas["A85"] = "2300"; read(now);
+  tapClimatePage(430, 436, now); drawClimatePage(now); shown("climate_wednesday");
+  for (int i = 0; i < 9; i++) tapClimatePage(430, 436, now);
+  check("a week at most", String(climateDay), "6");
+  handleTap(34, 36);
+  check("back from the thermostat", String(view == View::Home), "1");
 }
 
 int main(int argc, char **argv) {
   setvbuf(stdout, nullptr, _IOFBF, 1 << 20);
   pcWeb = answer;
   const std::string part = argc > 1 ? argv[1] : "";
-  if (part == "services") { yasnoTest(); weatherTest(); updateTest(); lampTest(); batteryTest(); }
+  if (part == "services") { yasnoTest(); weatherTest(); updateTest(); lampTest(); batteryTest(); climateTest(); }
   if (part == "screens") { sampleScreens(); alertsTest(); }
   if (part == "games") { gameTest(); animalsTest(); brownCardTest(); }
   if (pcLocks) puts("CHECK FAILED a lock was not given back");
