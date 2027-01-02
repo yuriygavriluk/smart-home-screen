@@ -324,6 +324,7 @@ static bool updateFromCloud() {
 #include "settings.h"
 #include "cuts.h"
 #include "battery.h"
+#include "climate_page.h"
 #include "alert_page.h"
 #include "location_page.h"
 #include "apps.h"
@@ -350,6 +351,17 @@ static void networkTask(void *) {
     if (view == View::Battery && (batteryAsked || (int32_t)(millis() - nextBattery) >= 0)) {  // first: somebody waits for it
       batteryAsked = false;
       nextBattery = millis() + (readBatteryDay(time(nullptr)) ? BATTERY_POLL_MS : RETRY_MS);
+    }
+    if (const int wanted = tempWanted) {
+      String note = setClimate(wanted, time(nullptr));
+      Serial.printf("Temperature %d: %s\n", wanted, note.length() ? note.c_str() : "set");
+      xSemaphoreTake(homeLock, portMAX_DELAY);
+      home.climate = climate;
+      tempNote = note;
+      if (tempWanted == wanted) tempWanted = 0;  // otherwise another one was chosen meanwhile
+      homeChanged = true;
+      xSemaphoreGive(homeLock);
+      nextClimate = millis() + RETRY_MS;
     }
     if (groupChosen) { groupChosen = false; yasnoGroup = ""; nextSchedule = millis(); }
     if (placeChanged) { placeChanged = false; nextAlerts = nextWeather = millis(); }
@@ -388,6 +400,7 @@ static void networkTask(void *) {
     }
     if ((int32_t)(millis() - nextClimate) >= 0) {
       bool ok = updateClimate();
+      if (ok) endHold(time(nullptr));
       if (!ok) Serial.printf("Salus update failed: %s\n", climateError.c_str());
       xSemaphoreTake(homeLock, portMAX_DELAY);
       home.climate = climate;
@@ -499,6 +512,7 @@ void loop() {
   updateBrownCard();
   updateDrive();
   updateTwinkly();
+  updateClimatePage();
   watchTrial();
 #ifndef SCREEN_TEST
   autoUpdate();

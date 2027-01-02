@@ -3,7 +3,7 @@
 Software for a 4" touch panel (Guition ESP32-4848S040C_I, ESP32-S3) that shows:
 
 - whether there is grid power, and how long the battery will last (Deye inverter); a tap shows the battery charge through the day
-- the room temperature and heating (Salus RT310i thermostat)
+- the room temperature and heating (Salus RT310i thermostat); a tap shows its schedule and sets a temperature until the next step of it
 - when the light is expected back (Yasno outage schedule, Ukraine); a tap shows all known power cuts for 7 days
 - air raid alerts for a city of Ukraine (alerts.in.ua, needs a free token); a tap shows what the threat is and what is
   happening elsewhere in the region. It can be late: follow the official siren too

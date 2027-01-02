@@ -29,19 +29,28 @@ static const char SALUS_ROOT_CA[] =
 
 #define SALUS_HOST "https://sal-emea-p01-api.arrayent.com"
 
+// One day of the thermostat's schedule: up to 6 steps, in order.
+struct ClimateDay {
+  struct { int16_t at, temp; } step[6];  // minutes after midnight, 0.01 deg C
+  int count = 0;
+};
 struct Climate {
   bool     valid = false;
   bool     online = false;
   bool     off = false;       // thermostat switched off
   bool     heating = false;   // boiler is being asked for heat right now
+  bool     hold = false;      // a temperature set by hand, for a while
+  bool     manual = false;    // the schedule is not used
+  bool     holiday = false;
   float    room = NAN;        // deg C
   float    target = NAN;      // deg C
+  ClimateDay week[7];         // from Monday
   uint32_t fetchedAt = 0;     // millis()
 };
 static Climate climate;
 static String climateError;
 static bool climateLoginRejected = false;
-static String salusToken, salusUser;
+static String salusToken, salusUser, salusDevice;  // the last as "devId=..."
 
 // ---------- Small XML reader ----------
 // Finds the next <name> element at or after `from`, whatever its namespace
@@ -82,6 +91,25 @@ static float salusTemp(const String &v) {
   return t / 100.0f;
 }
 
+// Six steps of four letters: hour, minute, degrees, tenths, each counted from '0',
+// but 47 is '-' and 48 is an apostrophe. Unused steps are "0000".
+static ClimateDay parseClimateDay(String s) {
+  s.replace("&lt;", "<"); s.replace("&gt;", ">"); s.replace("&apos;", "'"); s.replace("&#39;", "'");
+  ClimateDay d;
+  if (s.length() != 24) return d;
+  for (int i = 0; i < 24; i += 4) {
+    int v[4];
+    for (int k = 0; k < 4; k++) v[k] = s[i + k] == '-' ? 47 : s[i + k] == '\'' ? 48 : s[i + k] - '0';
+    if (!v[0] && !v[1] && !v[2] && !v[3]) continue;
+    const int at = v[0] * 60 + v[1], temp = v[2] * 100 + v[3] * 10;
+    if (v[0] < 0 || v[0] > 23 || v[1] < 0 || v[1] > 59 || v[3] < 0 || v[3] > 9 || temp < 500 || temp > 3500 ||
+        (d.count && at <= d.step[d.count - 1].at)) return ClimateDay();  // not understood: show none rather than a wrong one
+    d.step[d.count].at = at;
+    d.step[d.count++].temp = temp;
+  }
+  return d;
+}
+
 // Reads the attribute list of one device. False if it is not a thermostat.
 static bool parseClimate(const String &xml, Climate &c) {
   int from = 0;
@@ -92,6 +120,10 @@ static bool parseClimate(const String &xml, Climate &c) {
     if (name == "A84") { c.room = salusTemp(value); found = true; }
     else if (name == "A85") c.target = salusTemp(value);
     else if (name == "A87") c.heating = value == "1";
+    else if (name == "A88") c.hold = value == "1";
+    else if (name == "A92") c.manual = value == "1";
+    else if (name == "S10") c.holiday = value == "1";
+    else if (name.length() == 3 && name >= "A00" && name <= "A06") c.week[name[2] - '0'] = parseClimateDay(value);
     else if (name == "A89") c.off = value == "1";
     else if (name == "online") c.online = value == "1";
   }
@@ -192,6 +224,7 @@ static bool updateClimate() {
     if (!salusCall("getDeviceAttributesWithValues", params, attrs)) return false;
     Climate c;
     if (!parseClimate(attrs, c)) continue;
+    salusDevice = "devId=" + urlEncode(elementText(dev, "devId"));
     c.fetchedAt = millis();
     climate = c;
     climateError = "";
